@@ -1,0 +1,8 @@
+[2026-10-25T19:27:34Z INFO  ab_av1::command::sample_encode] encoding sample 1/1 crf 37.5
+[2026-10-25T19:27:34Z INFO  ab_av1::command::sample_encode] crf 37.5 VMAF 86.17 predicted video stream size 312.28 KiB (29%) taking 1 second (cache)
+[2026-10-25T19:27:34Z INFO  ab_av1::command::sample_encode] encoding sample 1/1 crf 18
+[2026-10-25T19:27:34Z INFO  ab_av1::command::sample_encode] crf 18 VMAF 95.60 predicted video stream size 879.20 KiB (82%) taking 1 second (cache)
+[2026-10-25T19:27:34Z INFO  ab_av1::command::crf_search] crf 29.5 successful
+[2026-10-25T19:27:34Z INFO  ab_av1::command::encode] encoding out1.mkv
+frame=  120 fps= 45 q=30.0 size=     512kB time=00:00:05.00 bitrate= 838.9kbits/s speed=1.88x
+Encoded 502.78 KiB (45%)

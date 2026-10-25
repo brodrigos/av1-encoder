@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Núcleo, runner e codificação
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sintaxe dos scripts
+        run: |
+          node --check lib/av1-core.js
+          node --check tool.js
+          node --check standalone.js
+          node --check runner/worker.mjs
+          node --check runner/server.mjs
+          node --check cli/av1-batch.mjs
+          node --check tests/test-core.mjs
+          node --check tests/test-runner.mjs
+
+      - name: Núcleo (parsing real, opções, fila, relatório)
+        run: node tests/test-core.mjs
+
+      - name: Runner (fila, cancelamento, persistência, HTTP)
+        run: node tests/test-runner.mjs
+
+      - name: Codificação UTF-8
+        run: node tests/check-encoding.mjs
+
+      - name: CLI em modo seco
+        run: |
+          mkdir -p /tmp/entrada
+          : > /tmp/entrada/fake-a.mkv
+          : > /tmp/entrada/fake-b.mp4
+          node cli/av1-batch.mjs /tmp/entrada \
+            --output /tmp/saida --dry-run --min-vmaf 94 --preset 6

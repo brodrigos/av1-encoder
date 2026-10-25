@@ -1,0 +1,5 @@
+[2026-10-16T23:49:41Z INFO  ab_av1::command::sample_encode] encoding sample 9/9 crf 34.25
+[2026-10-16T23:49:41Z INFO  ab_av1::command::sample_encode] sample 9/9 crf 34.25 VMAF 94.65 (89%)
+[2026-10-16T23:49:42Z INFO  ab_av1::command::sample_encode] crf 34.25 VMAF 94.97 predicted video stream size 1.22 GiB (82%) taking 54 minutes (cache)
+[2026-10-16T23:49:42Z INFO  ab_av1::command::crf_search] crf 34.25 VMAF 94.97 (82%)
+[2026-10-16T23:49:42Z ERROR ab_av1] Error: Failed to find a suitable crf

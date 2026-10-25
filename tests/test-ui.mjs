@@ -1,0 +1,302 @@
+/**
+ * Testes da interface em jsdom (opcional).
+ *
+ * Monta a ferramenta num DOM real com um "serviço local" de mentira e clica de
+ * verdade: verifica o aviso de runner offline, o escaneamento, a seleção e o
+ * POST que inicia o job. Sem jsdom instalado, sai com 0 e um aviso — a CI roda
+ * só o núcleo e o runner, que não precisam de navegador.
+ *
+ * Uso: cd tests && npm install && node test-ui.mjs
+ */
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const ROOT = resolve(import.meta.dirname, '..');
+
+let JSDOM;
+try {
+  ({ JSDOM } = require('jsdom'));
+} catch {
+  console.log('jsdom não instalado — teste de interface ignorado.');
+  console.log('Para rodar: cd tests && npm install && node test-ui.mjs');
+  process.exit(0);
+}
+
+const coreSource = readFileSync(resolve(ROOT, 'lib', 'av1-core.js'), 'utf8');
+const toolSource = readFileSync(resolve(ROOT, 'tool.js'), 'utf8');
+
+let passed = 0;
+const failures = [];
+
+function test(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => { passed++; console.log(`✓ ${name}`); })
+    .catch((err) => {
+      failures.push({ name, err });
+      console.error(`✗ ${name}\n    ${err.message}`);
+    });
+}
+
+function eq(actual, expected, message = '') {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`${message} esperado ${b}, recebido ${a}`);
+}
+
+function ok(value, message = 'valor falsy') {
+  if (!value) throw new Error(message);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Cria um "navegador" com Brodrigos falso e fetch controlável. */
+function createHarness({ fetchImpl }) {
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>
+    <div id="toast-host"></div>
+    <div id="tool-body"></div>
+    <div id="footer"></div>
+  </body></html>`, {
+    url: 'http://127.0.0.1:8899/',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const registered = [];
+  const closeHandlers = [];
+
+  function el(tag, props = {}, children = []) {
+    const node = window.document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value === null || value === undefined) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'html') node.innerHTML = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key === 'dataset') Object.assign(node.dataset, value);
+      else if (key.startsWith('on') && typeof value === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), value);
+      } else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
+      else if (value === true) node.setAttribute(key, '');
+      else if (value !== false) node.setAttribute(key, value);
+    }
+    for (const child of [].concat(children)) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child.nodeType ? child : window.document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  window.Brodrigos = {
+    register: (def) => { registered.push(def); },
+    el,
+    $: (sel, root = window.document) => root.querySelector(sel),
+    $$: (sel, root = window.document) => Array.from(root.querySelectorAll(sel)),
+    toast: (message, type) => { window.__toasts = window.__toasts || []; window.__toasts.push({ message, type }); },
+    fmtNumber: (n) => new Intl.NumberFormat('pt-BR').format(n ?? 0),
+    api: {},
+    open: () => {},
+    close: () => {},
+    refreshHealth: () => {},
+    loadTools: () => {},
+    tools: [],
+  };
+  window.fetch = (url, init) => fetchImpl(String(url), init || {});
+  window.__AV1_STANDALONE__ = false;
+
+  window.eval(coreSource);
+  window.eval(toolSource);
+
+  const def = registered.find((entry) => entry.id === 'av1-encoder');
+  if (!def) throw new Error('tool.js não registrou a ferramenta');
+
+  const body = window.document.getElementById('tool-body');
+  const footer = window.document.getElementById('footer');
+  const ctx = {
+    el,
+    $: window.Brodrigos.$,
+    $$: window.Brodrigos.$$,
+    toast: window.Brodrigos.toast,
+    fmtNumber: window.Brodrigos.fmtNumber,
+    api: {},
+    close: () => {},
+    setSubtitle: () => {},
+    setFooter: (node) => { footer.textContent = ''; if (node) footer.append(node); },
+    onClose: (handler) => { if (typeof handler === 'function') closeHandlers.push(handler); },
+  };
+
+  def.init(body, ctx);
+
+  return {
+    window,
+    dom,
+    body,
+    footer,
+    ctx,
+    cleanup: () => {
+      for (const handler of closeHandlers) handler();
+      window.close();
+    },
+    buttonByText: (text) => Array.from(window.document.querySelectorAll('button'))
+      .find((button) => button.textContent.trim().includes(text)),
+  };
+}
+
+function jsonResponse(payload, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+    text: async () => JSON.stringify(payload),
+  };
+}
+
+/* ==================================================================== */
+
+await test('runner offline: mostra instruções e esconde o formulário', async () => {
+  const harness = createHarness({ fetchImpl: async () => { throw new Error('connect ECONNREFUSED'); } });
+  await sleep(50);
+  const card = harness.body.querySelector('.av1-runner-card');
+  eq(card.dataset.state, 'offline');
+  ok(card.textContent.includes('Serviço local offline'));
+  ok(card.textContent.includes('node runner/server.mjs'));
+  ok(harness.body.querySelector('.av1-main').hidden);
+  ok(!harness.buttonByText('Iniciar'), 'rodapé não deveria oferecer Iniciar offline');
+  harness.cleanup();
+});
+
+await test('runner online: escaneia, lista e inicia o job', async () => {
+  const state = {
+    posted: null,
+    job: null,
+  };
+  const files = [
+    { path: 'D:\\videos\\A.mkv', name: 'A.mkv', rel: 'A.mkv', size: 1000, duration: 60, width: 1920, height: 1080 },
+    { path: 'D:\\videos\\B.mkv', name: 'B.mkv', rel: 'B.mkv', size: 2000, duration: 120, width: 1280, height: 720 },
+  ];
+
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/api/status')) {
+      return jsonResponse({
+        name: 'Codificador AV1',
+        version: '1.0.0',
+        encoder: { ok: true, version: '0.11.5', path: 'ab-av1.exe' },
+        ffmpeg: { ok: true, version: '7.1' },
+        platform: 'win32',
+        cpuCount: 8,
+        fake: false,
+      });
+    }
+    if (url.includes('/api/jobs') && init.method === 'POST') {
+      state.posted = JSON.parse(init.body);
+      const created = {
+        id: 'av1-teste-1',
+        status: 'running',
+        mode: 'encode',
+        outputDir: 'D:\\saida',
+        options: state.posted.options,
+        rows: state.posted.files.map((file) => ({
+          ...file,
+          status: 'analyzing',
+          progress: 10,
+          crf: null,
+          vmaf: null,
+          predictedPercent: null,
+          attempts: [],
+        })),
+        stats: { files: 2, done: 0, failed: 0, skipped: 0, pending: 2, inputBytes: 3000, outputBytes: 0, savedPercent: null, avgVmaf: null, avgCrf: null, elapsedSeconds: 0 },
+        progress: 12,
+        eta: { remainingSeconds: 60, totalSeconds: 60, source: 'previsão do ab-av1' },
+        log: [{ seq: 1, ts: Date.now(), level: 'INFO', type: 'job-created', text: 'Job criado.' }],
+        logLastSeq: 1,
+      };
+      state.job = created;
+      return jsonResponse({ job: created }, 201);
+    }
+    if (url.includes('/api/jobs?')) {
+      return jsonResponse({ jobs: [] });
+    }
+    if (url.endsWith('/api/jobs')) {
+      return jsonResponse({ jobs: [] });
+    }
+    if (url.includes('/api/jobs/av1-teste-1')) {
+      return jsonResponse({ job: state.job });
+    }
+    if (url.endsWith('/api/scan')) {
+      return jsonResponse({ folder: 'D:\\videos', recursive: true, files });
+    }
+    if (url.endsWith('/api/probe')) {
+      return jsonResponse({ results: files.map((file) => ({ path: file.path, ok: true, duration: file.duration })) });
+    }
+    if (url.endsWith('/api/plan')) {
+      return jsonResponse({ counts: { encode: 2, skip: 0, analyze: 0, invalid: 0 }, options: {}, warnings: [], rows: [], samples: [] });
+    }
+    return jsonResponse({ error: 'rota não mapeada' }, 404);
+  };
+
+  const harness = createHarness({ fetchImpl });
+  await sleep(80);
+
+  const card = harness.body.querySelector('.av1-runner-card');
+  eq(card.dataset.state, 'online');
+  ok(card.textContent.includes('ab-av1 0.11.5'));
+  ok(!harness.body.querySelector('.av1-main').hidden);
+
+  // preenche pastas
+  const inputs = harness.body.querySelectorAll('.av1-path-row input');
+  inputs[0].value = 'D:\\videos';
+  inputs[1].value = 'D:\\saida';
+
+  // escaneia (botão do formulário e do rodapé chamam a mesma função)
+  harness.buttonByText('Escanear pasta').dispatchEvent(new harness.window.Event('click'));
+  await sleep(80);
+
+  const rows = harness.body.querySelectorAll('.av1-table tbody tr');
+  eq(rows.length, 2, 'linhas da fila');
+  ok(harness.body.querySelector('.av1-queue-head .av1-inline-status').textContent.includes('2 de 2'));
+
+  // inicia
+  const start = harness.buttonByText('Iniciar');
+  ok(start, 'botão iniciar não encontrado');
+  start.dispatchEvent(new harness.window.Event('click'));
+  await sleep(100);
+
+  ok(state.posted, 'nada foi enviado ao serviço');
+  eq(state.posted.files.length, 2);
+  eq(state.posted.outputDir, 'D:\\saida');
+  eq(state.posted.options.mode, 'encode');
+  eq(state.posted.options.preset, 8);
+  eq(state.posted.options.container, 'mkv');
+
+  ok(harness.body.textContent.includes('Analisando'), 'status do job não apareceu');
+  ok(harness.body.querySelector('.av1-progress-fill').style.width !== '');
+  harness.cleanup();
+});
+
+await test('layout: opções avançadas e comando de exemplo visíveis', async () => {
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/api/status')) {
+      return jsonResponse({
+        encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+        platform: 'win32', cpuCount: 4, fake: false,
+      });
+    }
+    if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
+    return jsonResponse({});
+  };
+  const harness = createHarness({ fetchImpl });
+  await sleep(60);
+  ok(harness.body.querySelector('details.av1-details'), 'faltou o bloco avançado');
+  const command = harness.body.querySelector('.av1-command');
+  ok(command && command.textContent.includes('ab-av1'), 'comando de exemplo vazio');
+  harness.cleanup();
+});
+
+/* ==================================================================== */
+
+console.log(`\n${passed} teste(s) de interface passaram, ${failures.length} falharam.`);
+if (failures.length) {
+  process.exitCode = 1;
+  for (const failure of failures) console.error(`\n--- ${failure.name}\n${failure.err.stack}`);
+}

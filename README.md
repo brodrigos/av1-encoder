@@ -1,0 +1,256 @@
+# Codificador AV1
+
+Codifica um lote de vídeos em AV1 com **CRF escolhido por VMAF**, usando
+[ab-av1](https://github.com/alexheretic/ab-av1) por baixo. Nasceu do
+`conversor_av1_gui.py` (a interface Tkinter em `D:\AI\ab-av1`) e virou uma
+ferramenta do **Brodrigos Dashboard** — com as melhorias que a interface antiga
+não tinha.
+
+Projeto independente, sem dependências npm. Funciona de três formas:
+
+| Interface | Como | Depende de |
+|---|---|---|
+| **Ferramenta do dashboard** | `manifest.json` + `tool.js` + `tool.css` | o hub e o serviço local |
+| **App standalone** | `iniciar-av1-encoder.cmd` → `http://127.0.0.1:8901` | Node.js, ab-av1, ffmpeg |
+| **CLI** | `node cli/av1-batch.mjs <pastas...>` | Node.js, ab-av1, ffmpeg |
+
+O núcleo (`lib/av1-core.js`) é o mesmo nos três: validação de opções, montagem
+dos argumentos do ab-av1, leitura da saída, planejamento da fila, economia e
+relatório vivem num único lugar — e é o que os testes exercitam.
+
+![Ferramenta no dashboard](docs/ferramenta.png)
+
+![Fila, tentativas de CRF e resultado](docs/andamento.png)
+
+![App standalone](docs/standalone.png)
+
+
+## Por que existe um serviço local
+
+O navegador não pode executar `ab-av1`. O dashboard é estático, então a
+ferramenta conversa por HTTP com o **runner** (`runner/server.mjs`), que:
+
+- escuta **somente em 127.0.0.1**;
+- varre pastas e lê metadados com `ffprobe`;
+- executa o ab-av1 (um arquivo por vez — o SVT-AV1 já satura a CPU);
+- mede o progresso, persiste a fila e o histórico em `.data/jobs/`;
+- serve o próprio app standalone.
+
+```
+navegador (dashboard 8899 ou standalone 8901)
+        │  HTTP/JSON
+        ▼
+runner 127.0.0.1:8901  ──spawn──▶  ab-av1  ──spawn──▶  ffmpeg / SvtAv1EncApp
+        │
+        └── .data/jobs/<id>.json + <id>.log.jsonl (histórico sobrevive a reinício)
+```
+
+## Requisitos
+
+| Item | Observação |
+|---|---|
+| Node.js 18+ | testado no 26 |
+| `ab-av1` | `cargo install ab-av1` (o projeto usa 0.11.5) ou `AB_AV1_PATH` |
+| `ffmpeg` / `ffprobe` | no `PATH`, ou `FFMPEG_PATH` / `FFPROBE_PATH` |
+| Windows, Linux ou macOS | pausa e cancelamento tratam as diferenças de plataforma |
+
+## Instalar
+
+```bash
+# 1. clonar ao lado do hub
+git clone https://github.com/brodrigos/av1-encoder av1-encoder
+
+# 2. apontar o hub para a ferramenta (dashboard/tools.json)
+{ "paths": ["./tools", "../webchat-memory-importer", "../av1-encoder"] }
+
+# 3. iniciar o serviço local
+node runner/server.mjs          # ou: iniciar-av1-encoder.cmd (Windows)
+```
+
+Abra o Brodrigos Dashboard: a ferramenta aparece no menu e nos cartões.
+Sem o hub, o mesmo comando abre o app standalone em `http://127.0.0.1:8901`.
+
+O runner precisa estar rodando para o painel funcionar. Offline, a ferramenta
+mostra o passo a passo em vez de um erro seco.
+
+## O que melhorou em relação à interface antiga
+
+O `conversor_av1_gui.py` funcionava, mas errava em pontos que custam horas de
+encode. Cada item abaixo tem código e teste neste repositório.
+
+| Antes | Agora |
+|---|---|
+| Barra de progresso lia o `%` do **VMAF** (não do encode) e parecia travada | Progresso do encode medido pelo **tamanho do arquivo** contra o previsto pelo crf-search; análise e encode têm faixas próprias |
+| ETA = `decorrido / processados × restantes` (ignora tamanho e previsão) | Usa a previsão do ab-av1 ("taking 88 minutes") e, na falta dela, o throughput medido por bytes; informa a origem da estimativa |
+| "Pause" usava `SIGSTOP`, que **não existe no Windows** | "Pausar" termina o arquivo atual e não começa o próximo; "Parar arquivo atual" mata a árvore de processos (`taskkill /T`) |
+| `Failed to find a suitable crf` aparecia como `Código: 1` | Status próprio com sugestão concreta: subir tamanho máximo, baixar VMAF, reduzir preset; botão "Repetir com critérios mais folgados" |
+| Fechar o app perdia fila, progresso e relatório | Fila e histórico persistem em `.data/`; após reinício o job aparece como **interrompido** e pode ser retomado |
+| Caminhos digitados à mão | Navegador de pastas com unidades, pastas e caminho editável |
+| Só a pasta inteira, sem saber o que tem dentro | Varredura recursiva com `ffprobe` (duração, resolução, codec, áudio) antes de gastar CPU |
+| Pular existente por `exists()` | Só considera pronto arquivo **> 0 byte**; resto interrompido volta para a fila |
+| Organizar por CRF podia sobrescrever nome existente | Movimentação com sufixo `_1`, `_2` quando já existe |
+| Um erro derrubava o lote | Falha registrada por arquivo, com "Reprocessar falhas" |
+| Relatório CSV só com o que o regex pegava | CSV/JSON com entrada, saída, economia real, VMAF, CRF, tempo e erro; exportação pela interface |
+| Nenhuma forma de ver o comando | Prévia do comando exato e log completo (filtrável, baixável) |
+
+## Como funciona
+
+1. **Escanear** — lista os vídeos (recursivo, até 6 níveis) e lê metadados.
+2. **Planejar** — define a saída de cada arquivo, pula quem já tem resultado e
+   marca arquivo vazio como inválido.
+3. **Analisar** — `ab-av1 crf-search` amostra o vídeo e descobre o CRF que
+   entrega o VMAF mínimo dentro do tamanho máximo.
+4. **Codificar** — `ab-av1 auto-encode` repete a busca (ou usa o cache de
+   amostras) e gera o arquivo no contêiner escolhido.
+5. **Medir** — VMAF, CRF, tamanho final, economia e tempo por arquivo.
+
+### Modos
+
+- **Codificar** (padrão): gera o arquivo.
+- **Só analisar**: só descobre CRF/VMAF/tamanho previsto. Com "Organizar por
+  CRF" ligado, move o **original** para `CRF_xx/` — triagem, não encode.
+
+### Nomes de saída
+
+`filme.mkv` → `filme_av1.mkv` (sufixo e contêiner configuráveis). Pasta de
+saída vazia = ao lado do original. O nome gerado nunca sobrescreve o original;
+"sobrescrever" apaga apenas o **arquivo de saída**.
+
+### Pausa, cancelamento e retomada
+
+- **Pausar**: o arquivo atual termina; o próximo não começa. Retomar continua
+  do primeiro arquivo pendente.
+- **Cancelar**: encerra o processo atual e marca o restante como cancelado.
+- **Interrompido**: se o serviço morrer, o job fica nesse estado; "Retomar"
+  recoloca os arquivos interrompidos na fila.
+- Fechar a janela do navegador **não** interrompe o encode: quem manda é o runner.
+- **Nova rodada** fecha o resultado e volta à fila escaneada, mantendo a
+  seleção; uma nova varredura também limpa a visão do job anterior (o job
+  continua no histórico).
+
+## Opções
+
+| Opção | Padrão | Para quê |
+|---|---|---|
+| Modo | codificar | codificar ou só analisar |
+| Encoder | `libsvtav1` | `libaom-av1`, `librav1e`, `av1_nvenc`, `av1_qsv`… |
+| Preset | 8 | 0–13; maior = mais rápido e maior arquivo |
+| VMAF mínimo | 95 | alvo de qualidade; 93–94 economiza mais |
+| Tamanho máximo | 80% | limite de saída; é o que mais faz a busca falhar |
+| CRF mín/máx | auto | limita a faixa da busca |
+| Amostras | auto | nº de trechos; mais = mais preciso e lento |
+| Duração da amostra | 20s | tamanho de cada trecho |
+| Formato de pixel | auto | `yuv420p`, `yuv420p10le`, `yuv422p10le`, `yuv444p10le` |
+| Keyint | auto | `300` ou `10s` |
+| Args SVT / encoder | — | `--svt film-grain=8`, `--enc x265-params=…` |
+| Filtro de vídeo | — | ex.: `scale=1280:-1,fps=24` (vale também para o VMAF) |
+| Áudio | copiar | `libopus`, `aac` ou descartar (`--video-only`) |
+| Pular existentes | ligado | evita reprocessar; ignora saída de 0 byte |
+| Sobrescrever | desligado | apaga a saída antes de codificar |
+| Organizar por CRF | desligado | move para `CRF_xx/` ao terminar |
+| Cache de amostras | ligado | reaproveita amostras entre execuções |
+
+## CLI
+
+```bash
+# lote com saída separada
+node cli/av1-batch.mjs "D:\Videos\Filmes" -o "D:\Videos\AV1"
+
+# só descobrir o CRF (sem gerar arquivo)
+node cli/av1-batch.mjs "D:\Videos\Filmes" --mode analyze
+
+# ver os comandos sem executar
+node cli/av1-batch.mjs "D:\Videos" -o out --dry-run
+
+# qualidade mais alta, mais lento, relatório em CSV + JSON
+node cli/av1-batch.mjs filme.mkv --preset 4 --min-vmaf 97 --csv relatorio.csv --json
+
+# encoder de hardware
+node cli/av1-batch.mjs "D:\Videos" -o out --encoder av1_nvenc --preset fast
+```
+
+`--help` lista todas as opções. O CLI usa o mesmo planejamento, a mesma leitura
+de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processos.
+
+## API do runner
+
+| Rota | O que faz |
+|---|---|
+| `GET /api/status` | versões de ab-av1/ffmpeg/ffprobe, CPU, modo fake |
+| `GET /api/browse?path=` | navegação de pastas (unidades, subpastas) |
+| `POST /api/scan` | varredura recursiva de vídeos |
+| `POST /api/probe` | metadados via ffprobe (até 200 por chamada) |
+| `POST /api/plan` | plano da fila + comandos de exemplo |
+| `POST /api/jobs` | cria um job |
+| `GET /api/jobs` | histórico |
+| `GET /api/jobs/:id?logSince=n` | job + progresso + linhas novas do log |
+| `POST /api/jobs/:id/pause\|resume\|cancel\|stop-current\|retry-failed` | controle |
+| `GET /api/jobs/:id/report.csv\|report.json` | relatório |
+| `DELETE /api/jobs/:id` | remove do histórico |
+| `POST /api/reveal` | abre a pasta no explorador |
+| `GET /tools/...` | arquivos estáticos (usado pelo hub) |
+
+## Variáveis de ambiente
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `AV1_PORT` | 8901 | porta do runner |
+| `AB_AV1_PATH` | `ab-av1` no PATH | executável do ab-av1 |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | PATH | binários do ffmpeg |
+| `AV1_DATA_DIR` | `.data/` | onde ficam jobs e logs |
+| `AV1_ENCODER_FAKE=1` | — | encoder de mentira para testes/CI |
+
+## Testes
+
+```bash
+node tests/test-core.mjs        # 37 asserções: parsing real, opções, fila, CSV
+node tests/test-runner.mjs      # fila, pausa/cancelamento, persistência e HTTP
+node tests/check-encoding.mjs   # UTF-8 válido em todos os arquivos
+cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
+```
+
+O `test-runner` usa o encoder fake: percorre o mesmo caminho de código
+(spawn substituído, eventos, reducer, persistência, relatório) sem mídia nem
+GPU e sem tocar no seu acervo. A CI roda núcleo, runner e codificação.
+
+## Estrutura
+
+```
+av1-encoder/
+├── manifest.json           # descoberta pelo hub
+├── tool.js / tool.css      # painel (dashboard e standalone)
+├── standalone.html/.js     # shell mínimo quando não há hub
+├── shell.css               # tokens/componentes do standalone
+├── iniciar-av1-encoder.cmd # launcher Windows
+├── lib/av1-core.js         # núcleo puro compartilhado
+├── runner/worker.mjs       # fila, ab-av1, persistência
+├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
+├── cli/av1-batch.mjs       # linha de comando
+├── fixtures/               # saídas reais do ab-av1 usadas nos testes
+├── tests/                  # núcleo, runner, interface, codificação
+└── .github/workflows/ci.yml
+```
+
+## Problemas comuns
+
+**"Serviço local offline"** — inicie `node runner/server.mjs` (ou o `.cmd`). Se
+trocou a porta com `--port`, ajuste o endereço no cartão de offline.
+
+**"ab-av1 não encontrado"** — `cargo install ab-av1`; se já existe fora do PATH,
+defina `AB_AV1_PATH` **antes** de iniciar o runner.
+
+**"Failed to find a suitable crf"** — o alvo é agressivo demais. Suba o tamanho
+máximo (ex.: 120%), baixe o VMAF em 1–2 pontos ou reduza o preset. O botão
+"Repetir com critérios mais folgados" aplica isso.
+
+**Encode lento** — é o esperado: SVT-AV1 preset 4–6 usa todos os núcleos por
+horas. Preset 8 é o equilíbrio; 10–12 para testes rápidos.
+
+**Job "interrompido"** — o serviço foi encerrado no meio. Abra o job e clique
+em Retomar; os arquivos pendentes voltam para a fila.
+
+## Segurança
+
+- O runner escuta apenas em `127.0.0.1` e aceita CORS de `localhost`/`127.0.0.1`.
+- Nada é enviado para a internet; não há telemetria nem upload.
+- O navegador só recebe caminhos e números; a execução é local.

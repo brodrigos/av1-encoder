@@ -1,0 +1,32 @@
+# Dependências
+node_modules/
+tests/node_modules/
+
+# Dados de execução (fila, histórico, logs)
+.data/
+
+# Capturas geradas pelo tests/shots.mjs (as de docs/ são versionadas)
+tests/shots/
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Credenciais e dados locais (nunca versionar)
+.env
+.env.*
+*.pem
+*.key
+.credentials.yaml
+.dsh/
+
+# Logs de execução — exceto os fixtures, que são saídas reais do ab-av1
+*.log
+!fixtures/*.log
+
+# Temporários
+*.tmp
+*.part

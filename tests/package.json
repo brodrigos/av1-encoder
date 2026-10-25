@@ -1,0 +1,16 @@
+{
+  "name": "av1-encoder-tests",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Testes do Codificador AV1: núcleo (puro), runner e painel (jsdom)",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node test-core.mjs && node test-runner.mjs",
+    "test:core": "node test-core.mjs",
+    "test:runner": "node test-runner.mjs",
+    "test:ui": "node test-ui.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.3"
+  }
+}

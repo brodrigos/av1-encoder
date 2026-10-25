@@ -1,0 +1,11 @@
+[2026-08-09T23:07:48Z INFO  ab_av1::command::sample_encode] encoding sample 1/11 crf 37.5
+[2026-08-09T23:08:03Z INFO  ab_av1::vmaf] vmaf Aladdin.2019.1080p.x265.sample621+480f.av1.crf37_5.5.mkv vs reference Aladdin.2019.1080p.x265.sample621+480f.mkv
+[2026-08-09T23:08:09Z INFO  ab_av1::command::sample_encode] sample 1/11 crf 37.5 VMAF 97.46 (38%)
+[2026-08-09T23:08:09Z INFO  ab_av1::command::sample_encode] encoding sample 2/11 crf 37.5
+[2026-08-09T23:08:19Z INFO  ab_av1::vmaf] vmaf Aladdin.2019.1080p.x265.sample1263+480f.av1.crf37_5.5.mkv vs reference Aladdin.2019.1080p.x265.sample1263+480f.mkv
+[2026-08-09T23:08:26Z INFO  ab_av1::command::sample_encode] sample 2/11 crf 37.5 VMAF 91.29 (22%)
+[2026-08-09T23:09:39Z INFO  ab_av1::command::sample_encode] 93%, 28 fps, eta 1 second
+[2026-08-09T23:11:25Z INFO  ab_av1::command::sample_encode] crf 37.5 VMAF 93.02 predicted video stream size 859.39 MiB (32%) taking 88 minutes
+[2026-08-09T23:11:25Z INFO  ab_av1::command::crf_search] crf 37.5 VMAF 93.02 (32%)
+[2026-08-09T23:22:02Z INFO  ab_av1::command::crf_search] crf 31.75 successful
+crf 31.75 VMAF 95.15 predicted video stream size 1.19 GiB (45%) taking 87 minutes
