@@ -46,6 +46,21 @@ function ok(value, message = 'valor falsy') {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Remove diretórios de teste com tolerância a gravações pendentes. */
+async function cleanup(...paths) {
+  await sleep(200);
+  for (const path of paths) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        await rm(path, { recursive: true, force: true });
+        break;
+      } catch {
+        await sleep(120);
+      }
+    }
+  }
+}
+
 async function waitFor(fn, { timeoutMs = 20000, interval = 100, message = 'condição não atingida' } = {}) {
   const started = Date.now();
   for (;;) {
@@ -125,8 +140,7 @@ await test('fila completa: 2 concluem, 1 falha com sugestão e relatório', asyn
   eq(old.status, 'done');
   eq(old.rows.length, 3);
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('retry-failed recoloca só as falhas na fila', async () => {
@@ -148,8 +162,7 @@ await test('retry-failed recoloca só as falhas na fila', async () => {
   eq(job.rows.filter((row) => row.status === 'done').length, 1);
   eq(job.rows.filter((row) => row.status === 'failed').length, 1);
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('skip-existing evita reprocessar saída válida', async () => {
@@ -167,8 +180,7 @@ await test('skip-existing evita reprocessar saída válida', async () => {
   eq(job.stats.skipped, 1);
   eq(job.rows[0].status, 'skipped');
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('saída de 0 byte não conta como concluída', async () => {
@@ -186,8 +198,7 @@ await test('saída de 0 byte não conta como concluída', async () => {
   eq(manager.get(job.id).rows[0].status, 'done');
   ok(manager.get(job.id).rows[0].outputBytes > 0);
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('um job por vez: segundo espera na fila e pode ser cancelado', async () => {
@@ -215,8 +226,7 @@ await test('um job por vez: segundo espera na fila e pode ser cancelado', async 
   eq(finishedA.stats.done, 3);
   eq(manager.get(jobB.id).status, 'cancelled');
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('cancelar durante a execução encerra sem deixar pendentes', async () => {
@@ -239,8 +249,7 @@ await test('cancelar durante a execução encerra sem deixar pendentes', async (
   eq(finished.rows.filter((row) => row.status === 'pending').length, 0);
   ok(finished.rows.some((row) => row.status === 'cancelled'), 'deveria marcar cancelados');
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 await test('modo analisar não escreve arquivo e guarda o CRF', async () => {
@@ -260,8 +269,7 @@ await test('modo analisar não escreve arquivo e guarda o CRF', async () => {
   eq(finished.rows[0].outputBytes, null);
   ok(!existsSync(join(work, 'out', 'Analisar_av1.mkv')), 'analisar não deve gravar arquivo');
 
-  await rm(dataDir, { recursive: true, force: true });
-  await rm(work, { recursive: true, force: true });
+  await cleanup(dataDir, work);
 });
 
 /* ==================================================================== */
@@ -390,8 +398,7 @@ await test('servidor HTTP: status, estático, varredura, job, CSV e CORS', async
       }
     } catch { /* já morreu */ }
     await sleep(300);
-    await rm(dataDir, { recursive: true, force: true });
-    await rm(work, { recursive: true, force: true });
+    await cleanup(dataDir, work);
   }
 });
 

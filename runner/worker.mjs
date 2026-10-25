@@ -203,6 +203,24 @@ export function createJobManager({
     appendFile(join(jobsDir, `${job.id}.log.jsonl`), text, 'utf8').catch(() => {});
   }
 
+  /**
+   * Encerra os debounces de gravação/log pendentes e grava o estado final.
+   * Sem isso, um save agendado podia escrever depois do job terminar — e a
+   * limpeza de dados em teste/produção encontrava o diretório "não vazio".
+   */
+  async function settleJob(job, runtime) {
+    if (runtime.saveTimer) {
+      clearTimeout(runtime.saveTimer);
+      runtime.saveTimer = null;
+    }
+    await saveJob(job, true);
+    if (runtime.logTimer) {
+      clearTimeout(runtime.logTimer);
+      runtime.logTimer = null;
+    }
+    flushLog(job, runtime);
+  }
+
   async function loadJobs() {
     await ensureDirs();
     let ids = [];
@@ -436,8 +454,7 @@ export function createJobManager({
         if (runtime.pause) {
           job.status = 'paused';
           pushLog(job, { type: 'paused', level: 'WARN', text: 'Pausado. O arquivo atual (se havia) terminou.' });
-          await saveJob(job, true);
-          flushLog(job, runtime);
+          await settleJob(job, runtime);
           return;
         }
 
@@ -469,16 +486,14 @@ export function createJobManager({
         });
       }
       job.endedAt = job.status === 'paused' ? null : C.nowIso();
-      await saveJob(job, true);
-      flushLog(job, runtime);
+      await settleJob(job, runtime);
       onEvent('job', { jobId: job.id, status: job.status });
     } catch (err) {
       job.status = 'failed';
       job.error = err.message;
       job.endedAt = C.nowIso();
       pushLog(job, { type: 'job-error', level: 'ERROR', text: `Erro no job: ${err.message}` });
-      await saveJob(job, true);
-      flushLog(job, runtime);
+      await settleJob(job, runtime);
     } finally {
       runtime.looping = false;
     }
@@ -814,7 +829,7 @@ export function createJobManager({
       for (const row of job.rows) {
         if (row.status === 'pending') row.status = 'cancelled';
       }
-      await saveJob(job, true);
+      await settleJob(job, runtime);
     }
     pushLog(job, { type: 'cancel-requested', level: 'WARN', text: 'Cancelamento solicitado.' });
     await saveJob(job, true);
@@ -869,6 +884,8 @@ export function createJobManager({
       runtime.cancel = true;
       if (runtime.stopCurrent) runtime.stopCurrent();
     }
+    if (runtime.saveTimer) clearTimeout(runtime.saveTimer);
+    if (runtime.logTimer) clearTimeout(runtime.logTimer);
     jobs.delete(id);
     runtimes.delete(id);
     await rm(join(jobsDir, `${id}.json`), { force: true });
