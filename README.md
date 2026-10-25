@@ -203,7 +203,7 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 ## Testes
 
 ```bash
-node tests/test-core.mjs        # 37 asserções: parsing real, opções, fila, CSV
+node tests/test-core.mjs        # 38 asserções: parsing real, opções, fila, CSV
 node tests/test-runner.mjs      # fila, pausa/cancelamento, persistência e HTTP
 node tests/check-encoding.mjs   # UTF-8 válido em todos os arquivos
 cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)

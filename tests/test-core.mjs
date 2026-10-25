@@ -191,6 +191,15 @@ test('organizar por CRF põe a pasta CRF_xx no caminho', () => {
   eq(C.outputPathFor('D:\\v\\filme.mp4', 'D:\\saida', options, 31.75), 'D:\\saida\\CRF_32\\filme_av1.mkv');
 });
 
+test('caminhos funcionam no Linux (separador inferido, não fixo)', () => {
+  const { options } = C.sanitizeOptions({});
+  eq(C.outputPathFor('/home/x/filme.mp4', '/home/x/saida', options), '/home/x/saida/filme_av1.mkv');
+  eq(C.outputPathFor('/home/x/filme.mp4', '', options), '/home/x/filme_av1.mkv');
+  eq(C.outputPathFor('/home/x/filme.mp4', '/home/x/saida/', options), '/home/x/saida/filme_av1.mkv');
+  eq(C.joinPath('C:\\saida', 'a.mkv'), 'C:\\saida\\a.mkv');
+  eq(C.joinPath('/srv/saida/', 'a.mkv'), '/srv/saida/a.mkv');
+});
+
 test('buildArgs: encode completo', () => {
   const { options } = C.sanitizeOptions({
     preset: 6,
