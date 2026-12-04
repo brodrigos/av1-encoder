@@ -1,15 +1,14 @@
 /**
- * Codificador AV1 — shell do app standalone
+ * Codificador AV1 — shell da página
  *
- * Fornece o mínimo de window.Brodrigos para o tool.js rodar fora do hub:
- * register (chama init), el, $, $$, toast, fmtNumber e um modal falso.
- * Assim existe UM código de interface, usado nos dois modos.
+ * Fornece o mínimo que o painel usa (register, el, toast) e monta o painel
+ * quando o DOM está pronto. Sem dependências externas.
  */
 (function (global) {
   'use strict';
 
-  const tools = new Map();
-  let closeHandlers = [];
+  let definition = null;
+  const closeHandlers = [];
 
   function el(tag, props = {}, children = []) {
     const node = document.createElement(tag);
@@ -33,21 +32,16 @@
     return node;
   }
 
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-
-  function fmtNumber(value) {
-    return new Intl.NumberFormat('pt-BR').format(value ?? 0);
-  }
-
   function toast(message, type = 'info', options = {}) {
-    const host = $('#toast-host');
+    const host = document.getElementById('toast-host');
     if (!host) return;
     const icons = { success: '✓', error: '✕', warning: '!', info: 'i' };
     const node = el('div', { class: `toast toast-${type}` }, [
       el('span', { class: 'toast-icon', text: icons[type] || icons.info }),
       el('span', { class: 'toast-msg', text: message }),
     ]);
+    // No máximo dois avisos na tela: empilhar quatro só esconde o conteúdo.
+    while (host.children.length >= 2) host.firstElementChild.remove();
     host.append(node);
     requestAnimationFrame(() => node.classList.add('is-visible'));
     const ttl = options.duration ?? (type === 'error' ? 7000 : 4000);
@@ -58,31 +52,29 @@
   }
 
   function register(def) {
-    if (!def || !def.id || typeof def.init !== 'function') {
+    if (!def || typeof def.init !== 'function') {
       console.error('[AV1] registro inválido', def);
       return false;
     }
-    tools.set(def.id, def);
+    definition = def;
     return true;
   }
 
   function mount(def) {
-    const body = $('#tool-body');
-    const footer = $('#app-footer');
+    const body = document.getElementById('tool-body');
+    const footer = document.getElementById('app-footer');
     body.textContent = '';
     footer.hidden = true;
 
     const ctx = {
-      el, $, $$, toast, fmtNumber,
-      // Não há modal no standalone: fechar = recarregar o estado da página.
-      close: () => {},
+      el,
+      toast,
       onClose: (handler) => { if (typeof handler === 'function') closeHandlers.push(handler); },
       setFooter: (node) => {
         footer.textContent = '';
         if (node) footer.append(node);
         footer.hidden = !node;
       },
-      setSubtitle: () => {},
     };
 
     try {
@@ -96,22 +88,16 @@
     }
   }
 
-  global.Brodrigos = {
-    register,
-    open: () => {},
-    close: () => {},
-    toast,
-    el, $, $$, fmtNumber,
-    api: {},
-    refreshHealth: () => {},
-    loadTools: () => {},
-    get tools() { return Array.from(tools.values()); },
-  };
+  global.addEventListener('pagehide', () => {
+    for (const handler of closeHandlers) handler();
+  });
+
+  global.Av1Shell = { register, el, toast };
 
   document.addEventListener('DOMContentLoaded', () => {
-    for (const def of tools.values()) mount(def);
-    if (!tools.size) {
-      document.getElementById('tool-body').append(el('p', { class: 'muted', text: 'Nenhuma ferramenta registrada.' }));
-    }
+    if (definition) return mount(definition);
+    document.getElementById('tool-body').append(
+      el('p', { class: 'muted', text: 'O painel não foi carregado.' }),
+    );
   });
 })(window);
