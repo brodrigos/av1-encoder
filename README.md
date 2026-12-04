@@ -177,8 +177,8 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | `POST /api/jobs` | cria um job |
 | `GET /api/jobs` | histórico |
 | `GET /api/jobs/:id?logSince=n` | job + progresso + linhas novas do log |
-| `POST /api/jobs/:id/pause\\|resume\\|cancel\\|stop-current\\|retry-failed` | controle |
-| `GET /api/jobs/:id/report.csv\\|report.json` | relatório |
+| `POST /api/jobs/:id/pause\|resume\|cancel\|stop-current\|retry-failed` | controle |
+| `GET /api/jobs/:id/report.csv\|report.json` | relatório |
 | `DELETE /api/jobs/:id` | remove do histórico |
 | `POST /api/reveal` | abre a pasta no explorador |
 | `GET /...` | arquivos estáticos da interface |
