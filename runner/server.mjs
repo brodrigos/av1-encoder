@@ -3,8 +3,8 @@
  *
  * Por que existe: o navegador não pode executar ab-av1. Este processo é o
  * "motor" do painel: lê pastas do disco, roda o ab-av1, acompanha o progresso
- * e guarda o histórico. A interface (ferramenta do Brodrigos Dashboard ou o
- * app standalone) fala com ele por HTTP em 127.0.0.1.
+ * e guarda o histórico. A página (standalone.html) fala com ele por HTTP em
+ * 127.0.0.1.
  *
  * Uso:
  *   node runner/server.mjs                # porta 8901, abre o navegador
@@ -70,7 +70,7 @@ function sendJson(res, status, payload) {
 function corsHeaders(req) {
   const origin = req.headers.origin;
   if (!origin) return {};
-  // A ferramenta pode rodar no hub (outra porta) ou no próprio standalone.
+  // Aceita a página servida em outra porta local.
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
@@ -546,7 +546,6 @@ manager.init().then(() => {
     console.log('  Codificador AV1 — serviço local');
     console.log(`  → ${url}  (interface standalone)`);
     console.log(`  → ab-av1: ${manager.paths.encoderPath}${FAKE ? '  [MODO FAKE]' : ''}`);
-    console.log('  → Ferramenta do dashboard: abra o Brodrigos Dashboard; ela encontra este serviço.');
     console.log('');
     console.log('  Ctrl+C para encerrar.');
     console.log('');
