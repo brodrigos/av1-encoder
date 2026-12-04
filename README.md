@@ -16,6 +16,8 @@ O núcleo (`lib/av1-core.js`) é o mesmo nos dois: validação de opções, mont
 dos argumentos do ab-av1, leitura da saída, planejamento da fila, economia e
 relatório vivem num único lugar — e é o que os testes exercitam.
 
+![Painel do Codificador AV1](docs/app.webp)
+
 
 ## Por que existe um serviço local
 
@@ -58,7 +60,9 @@ node runner/server.mjs
 
 O runner abre a página em `http://127.0.0.1:8901`. Ele precisa estar rodando
 para o painel funcionar: é quem serve a interface e executa o ab-av1. Offline,
-o painel mostra o passo a passo em vez de um erro seco.
+o painel mostra o comando para iniciar o serviço em vez de um erro seco.
+
+![Serviço local offline](docs/offline.webp)
 
 ## O que melhorou em relação à interface antiga
 
@@ -90,6 +94,8 @@ encode. Cada item abaixo tem código e teste neste repositório.
 4. **Codificar** — `ab-av1 auto-encode` repete a busca (ou usa o cache de
    amostras) e gera o arquivo no contêiner escolhido.
 5. **Medir** — VMAF, CRF, tamanho final, economia e tempo por arquivo.
+
+![Fila e resultado](docs/fila.webp)
 
 ### Modos
 
@@ -171,8 +177,8 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | `POST /api/jobs` | cria um job |
 | `GET /api/jobs` | histórico |
 | `GET /api/jobs/:id?logSince=n` | job + progresso + linhas novas do log |
-| `POST /api/jobs/:id/pause\|resume\|cancel\|stop-current\|retry-failed` | controle |
-| `GET /api/jobs/:id/report.csv\|report.json` | relatório |
+| `POST /api/jobs/:id/pause\\|resume\\|cancel\\|stop-current\\|retry-failed` | controle |
+| `GET /api/jobs/:id/report.csv\\|report.json` | relatório |
 | `DELETE /api/jobs/:id` | remove do histórico |
 | `POST /api/reveal` | abre a pasta no explorador |
 | `GET /...` | arquivos estáticos da interface |
