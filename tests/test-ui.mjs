@@ -52,7 +52,7 @@ function ok(value, message = 'valor falsy') {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Cria um "navegador" com Brodrigos falso e fetch controlável. */
+/** Cria um "navegador" com o shell falso e fetch controlável. */
 function createHarness({ fetchImpl }) {
   const dom = new JSDOM(`<!DOCTYPE html><html><body>
     <div id="toast-host"></div>
@@ -88,22 +88,12 @@ function createHarness({ fetchImpl }) {
     return node;
   }
 
-  window.Brodrigos = {
+  window.Av1Shell = {
     register: (def) => { registered.push(def); },
     el,
-    $: (sel, root = window.document) => root.querySelector(sel),
-    $$: (sel, root = window.document) => Array.from(root.querySelectorAll(sel)),
     toast: (message, type) => { window.__toasts = window.__toasts || []; window.__toasts.push({ message, type }); },
-    fmtNumber: (n) => new Intl.NumberFormat('pt-BR').format(n ?? 0),
-    api: {},
-    open: () => {},
-    close: () => {},
-    refreshHealth: () => {},
-    loadTools: () => {},
-    tools: [],
   };
   window.fetch = (url, init) => fetchImpl(String(url), init || {});
-  window.__AV1_STANDALONE__ = false;
 
   window.eval(coreSource);
   window.eval(toolSource);
@@ -115,13 +105,7 @@ function createHarness({ fetchImpl }) {
   const footer = window.document.getElementById('footer');
   const ctx = {
     el,
-    $: window.Brodrigos.$,
-    $$: window.Brodrigos.$$,
-    toast: window.Brodrigos.toast,
-    fmtNumber: window.Brodrigos.fmtNumber,
-    api: {},
-    close: () => {},
-    setSubtitle: () => {},
+    toast: window.Av1Shell.toast,
     setFooter: (node) => { footer.textContent = ''; if (node) footer.append(node); },
     onClose: (handler) => { if (typeof handler === 'function') closeHandlers.push(handler); },
   };
