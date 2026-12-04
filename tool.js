@@ -1,24 +1,22 @@
 /**
- * Codificador AV1 — ferramenta do Brodrigos Dashboard
+ * Codificador AV1 — painel
  *
  * Interface para o serviço local (runner). Ela não executa nada sozinha: o
  * navegador não consegue rodar ab-av1. O runner escuta em 127.0.0.1:8901,
  * varre pastas, prepara a fila e transmite o progresso; aqui só decidimos o
  * que fazer e mostramos o que está acontecendo.
  *
- * Funciona no hub (via manifest.json) e no app standalone (standalone.html,
- * que injeta um Brodrigos mínimo).
+ * A página que carrega este arquivo (standalone.html) é servida pelo próprio
+ * runner, então as chamadas de API usam a mesma origem.
  */
 (function (global) {
   'use strict';
 
   const C = global.Av1Core;
-  const B = global.Brodrigos;
-  const el = B.el;
+  const Shell = global.Av1Shell;
+  const el = Shell.el;
 
-  const DEFAULT_RUNNER = 'http://127.0.0.1:8901';
   const STORAGE = {
-    runner: 'av1.runner',
     folders: 'av1.folders',
     options: 'av1.options',
   };
@@ -26,10 +24,7 @@
 
   const state = {
     ctx: null,
-    base: DEFAULT_RUNNER,
-    standalone: Boolean(global.__AV1_STANDALONE__),
     online: false,
-    env: null,
     scanning: false,
     scan: null,          // { folder, files: [...] }
     selected: new Set(),
@@ -41,7 +36,6 @@
     logAutoScroll: true,
     lastLogSeq: 0,
     history: [],
-    params: null,        // { options, warnings } do último /api/plan
     ui: {},
   };
 
@@ -57,12 +51,8 @@
     number: (v, d = 0) => C.formatNumber(v, d),
   };
 
-  function apiUrl(path) {
-    return `${state.base}${path}`;
-  }
-
   async function api(path, init = {}) {
-    const response = await fetch(apiUrl(path), {
+    const response = await fetch(path, {
       headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
       ...init,
     });
@@ -110,23 +100,20 @@
 
   function init(body, ctx) {
     state.ctx = ctx;
-    state.base = defaultBase();
     state.online = false;
-    state.env = null;
     state.scan = null;
     state.selected = new Set();
     state.job = null;
     state.logEntries = [];
     state.lastLogSeq = 0;
-    state.params = null;
 
     clearInterval(state.jobTimer);
     state.jobTimer = null;
 
     const intro = el('p', {
-      class: 'muted intro-note',
-      text: 'Encontra o melhor CRF por VMAF e codifica em AV1 em lote. O trabalho roda no serviço local '
-        + '(ab-av1 + ffmpeg); esta tela só controla a fila — nada é enviado para fora da máquina.',
+      class: 'av1-lede',
+      text: 'CRF escolhido por VMAF, encode em lote pelo ab-av1. O trabalho roda no serviço local; '
+        + 'esta tela só controla a fila.',
     });
     const statusCard = el('div', { class: 'av1-runner-card', 'data-state': 'checking' });
     const main = el('div', { class: 'av1-main', hidden: true });
@@ -141,7 +128,7 @@
 
     main.append(folders.node, options.node, queue.node, progress.node, results.node, history.node, log.node);
 
-    // Ações principais ficam no rodapé fixo do modal (fora da rolagem).
+    // Ações principais ficam no rodapé fixo (fora da rolagem da página).
     const startBtn = el('button', {
       class: 'btn btn-primary',
       type: 'button',
@@ -149,19 +136,8 @@
       onclick: startJob,
     }, [el('span', { text: 'Iniciar codificação' })]);
 
-    const scanBtnFooter = el('button', {
-      class: 'btn btn-secondary',
-      type: 'button',
-      onclick: () => scanFolder(),
-    }, [el('span', { text: 'Escanear pasta' })]);
-
     const footerStatus = el('span', { class: 'action-status' });
-    const footer = el('div', { class: 'av1-footer' }, [
-      startBtn,
-      scanBtnFooter,
-      footerStatus,
-      el('span', { class: 'av1-footer-hint', text: 'Ctrl+C no serviço interrompe o encode; fechar esta janela não interrompe.' }),
-    ]);
+    const footer = el('div', { class: 'av1-footer' }, [startBtn, footerStatus]);
 
     state.ui = {
       ...folders.ui,
@@ -175,11 +151,10 @@
       main,
       footer,
       startBtn,
-      scanBtnFooter,
       footerStatus,
     };
 
-    body.append(el('div', { class: 'tool-intro' }, [intro]), statusCard, main);
+    body.append(intro, statusCard, main);
     ctx.setFooter(footer);
     ctx.onClose?.(() => {
       clearInterval(state.jobTimer);
@@ -189,13 +164,6 @@
     folders.sync();
     options.sync();
     checkRunner();
-  }
-
-  function defaultBase() {
-    if (state.standalone) return ''; // mesma origem do runner
-    const saved = loadStore(STORAGE.runner, '');
-    if (typeof saved === 'string' && saved) return saved.replace(/\/+$/, '');
-    return DEFAULT_RUNNER;
   }
 
   /* -------------------------------------------------------------- runner */
@@ -209,7 +177,6 @@
     try {
       const env = await api('/api/status');
       state.online = true;
-      state.env = env;
       renderRunnerOnline(env);
       state.ui.main.hidden = false;
       // Sem serviço não há o que iniciar: o rodapé só aparece quando dá para usar.
@@ -220,7 +187,6 @@
       updateFooter();
     } catch (err) {
       state.online = false;
-      state.env = null;
       state.ui.main.hidden = true;
       state.ctx.setFooter(null);
       renderRunnerOffline(err);
@@ -235,18 +201,21 @@
 
     const encode = env.encoder || {};
     const ffmpeg = env.ffmpeg || {};
-    const fake = env.fake ? el('span', { class: 'av1-tag av1-tag-warn', text: 'modo teste' }) : null;
     const abOk = encode.ok;
+    const facts = [
+      abOk ? `ab-av1 ${encode.version || '?'}` : 'ab-av1 sem resposta',
+      `ffmpeg ${ffmpeg.version || (ffmpeg.ok ? 'ok' : 'ausente')}`,
+      `${env.cpuCount} núcleos`,
+      env.platform,
+    ];
 
     card.append(
       el('span', { class: 'av1-dot' }),
       el('div', { class: 'av1-runner-text' }, [
-        el('strong', { text: abOk ? `Serviço local ativo · ab-av1 ${encode.version || '?'}` : 'Serviço ativo, mas o ab-av1 não respondeu' }),
-        el('span', {
-          text: `ffmpeg ${ffmpeg.version || (ffmpeg.ok ? 'ok' : 'ausente')} · ${env.cpuCount} núcleos · ${env.platform}`,
-        }),
+        el('strong', { text: abOk ? 'Serviço local ativo' : 'Serviço ativo, mas o ab-av1 não respondeu' }),
+        el('span', { text: facts.join(' · ') }),
       ]),
-      fake || el('span', { class: 'av1-tag', text: 'pronto' }),
+      env.fake ? el('span', { class: 'av1-tag av1-tag-warn', text: 'modo teste' }) : null,
       el('button', {
         class: 'btn btn-ghost btn-sm',
         type: 'button',
@@ -268,13 +237,6 @@
     card.dataset.state = 'offline';
     card.textContent = '';
 
-    const address = el('input', {
-      class: 'field-input av1-runner-address',
-      type: 'text',
-      value: state.standalone ? location.origin : state.base || DEFAULT_RUNNER,
-      spellcheck: 'false',
-    });
-
     const command = 'node runner/server.mjs';
 
     card.append(
@@ -283,53 +245,22 @@
         el('strong', { text: 'Serviço local offline' }),
         el('span', { text: error?.message || 'Não foi possível falar com o runner.' }),
       ]),
-      el('div', { class: 'av1-offline-grid' }, [
-        el('div', { class: 'av1-offline-step' }, [
-          el('span', { class: 'av1-step-num', text: '1' }),
-          el('div', {}, [
-            el('strong', { text: 'Inicie o runner' }),
-            el('p', { text: 'Duplo clique em iniciar-av1-encoder.cmd na pasta da ferramenta, ou rode o comando abaixo.' }),
-            el('div', { class: 'av1-copy-row' }, [
-              el('code', { text: command }),
-              el('button', {
-                class: 'btn btn-ghost btn-sm', type: 'button',
-                onclick: async () => {
-                  try {
-                    await navigator.clipboard.writeText(command);
-                    state.ctx.toast('Comando copiado.', 'success');
-                  } catch {
-                    state.ctx.toast('Não foi possível copiar.', 'warning');
-                  }
-                },
-              }, [el('span', { text: 'Copiar' })]),
-            ]),
-          ]),
-        ]),
-        el('div', { class: 'av1-offline-step' }, [
-          el('span', { class: 'av1-step-num', text: '2' }),
-          el('div', {}, [
-            el('strong', { text: 'Confirme o endereço' }),
-            el('p', { text: 'Se você trocou a porta (--port), ajuste aqui. O padrão é 8901.' }),
-            el('div', { class: 'av1-copy-row' }, [
-              address,
-              el('button', {
-                class: 'btn btn-secondary btn-sm', type: 'button',
-                onclick: () => {
-                  const value = address.value.trim().replace(/\/+$/, '');
-                  state.base = value;
-                  store(STORAGE.runner, value);
-                  checkRunner();
-                },
-              }, [el('span', { text: 'Verificar de novo' })]),
-            ]),
-          ]),
-        ]),
+      el('div', { class: 'av1-offline-row' }, [
+        el('code', { text: command }),
+        el('button', {
+          class: 'btn btn-secondary btn-sm', type: 'button',
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(command);
+              state.ctx.toast('Comando copiado.', 'success');
+            } catch {
+              state.ctx.toast('Não foi possível copiar.', 'warning');
+            }
+          },
+        }, [el('span', { text: 'Copiar' })]),
+        el('span', { class: 'av1-offline-note', text: 'ou dê duplo clique em iniciar-av1-encoder.cmd.' }),
       ]),
     );
-
-    if (state.standalone) {
-      card.append(el('p', { class: 'av1-offline-note', text: 'Esta é a página standalone; se ela abriu, o runner está no ar. Recarregue a página.' }));
-    }
   }
 
   /* -------------------------------------------------------------- pastas */
@@ -362,23 +293,22 @@
       class: 'btn btn-secondary',
       type: 'button',
       onclick: () => scanFolder(),
-    }, [el('span', { text: 'Escanear' })]);
+    }, [el('span', { text: 'Escanear pasta' })]);
 
     const scanStatus = el('span', { class: 'av1-inline-status', text: 'Nenhuma pasta escaneada ainda.' });
 
+    // Cada pasta é uma linha só: rótulo, caminho e as ações daquele caminho.
     const inputRow = el('div', { class: 'av1-path-row' }, [
+      el('label', { class: 'av1-path-label', text: 'Entrada' }),
       input,
       el('button', {
         class: 'btn btn-ghost btn-sm', type: 'button',
         onclick: () => openFolderDialog({ target: input, title: 'Pasta de entrada' }),
       }, [el('span', { text: 'Procurar…' })]),
-      el('button', {
-        class: 'btn btn-ghost btn-sm', type: 'button',
-        onclick: () => input.value && scanFolder(),
-      }, [el('span', { text: 'Escanear' })]),
     ]);
 
     const outputRow = el('div', { class: 'av1-path-row' }, [
+      el('label', { class: 'av1-path-label', text: 'Saída' }),
       output,
       el('button', {
         class: 'btn btn-ghost btn-sm', type: 'button',
@@ -386,22 +316,14 @@
       }, [el('span', { text: 'Procurar…' })]),
       el('button', {
         class: 'btn btn-ghost btn-sm', type: 'button',
+        title: 'Abrir a pasta de saída no explorador',
         onclick: () => output.value && revealPath(output.value),
       }, [el('span', { text: 'Abrir' })]),
     ]);
 
-    const node = el('section', { class: 'tool-section av1-section' }, [
-      el('h3', { class: 'section-title', text: 'Pastas e arquivos' }),
-      el('div', { class: 'field-grid' }, [
-        el('div', { class: 'field av1-field-wide' }, [
-          el('label', { class: 'field-label', text: 'Pasta de entrada' }),
-          inputRow,
-        ]),
-        el('div', { class: 'field av1-field-wide' }, [
-          el('label', { class: 'field-label', text: 'Pasta de saída' }),
-          outputRow,
-        ]),
-      ]),
+    const node = el('section', { class: 'av1-section' }, [
+      el('h3', { class: 'section-title', text: 'Pastas' }),
+      el('div', { class: 'av1-paths' }, [inputRow, outputRow]),
       el('div', { class: 'av1-scan-row' }, [recursive.node, scanBtn, scanStatus]),
     ]);
 
@@ -606,12 +528,13 @@
       el('div', { class: 'switch-grid' }, [thorough.node, cache.node]),
     ]);
 
-    const node = el('section', { class: 'tool-section av1-section' }, [
+    const node = el('section', { class: 'av1-section' }, [
       el('h3', { class: 'section-title', text: 'Codificação' }),
       el('div', { class: 'field-grid' }, [mode.node, encoder.node, container.node, audio.node, minVmaf.node, maxEncoded.node, suffix.node]),
-      el('div', { class: 'field' }, [
-        el('label', { class: 'field-label' }, [el('span', { text: 'Preset' }), presetValue]),
+      el('div', { class: 'field av1-preset' }, [
+        el('label', { class: 'field-label', text: 'Preset' }),
         presetRange,
+        presetValue,
         presetHint,
       ]),
       el('div', { class: 'switch-grid' }, [skipExisting.node, overwrite.node, organize.node, downmix.node, videoOnly.node]),
@@ -721,24 +644,21 @@
     ]);
     const status = head.lastChild;
 
-    const selectAll = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => setSelection('all') }, [el('span', { text: 'Selecionar tudo' })]);
-    const selectNone = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => setSelection('none') }, [el('span', { text: 'Limpar' })]);
-    const selectInvert = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => setSelection('invert') }, [el('span', { text: 'Inverter' })]);
+    const selectAll = el('button', { class: 'av1-linkbtn', type: 'button', onclick: () => setSelection('all') }, [el('span', { text: 'Tudo' })]);
+    const selectNone = el('button', { class: 'av1-linkbtn', type: 'button', onclick: () => setSelection('none') }, [el('span', { text: 'Nada' })]);
+    const selectInvert = el('button', { class: 'av1-linkbtn', type: 'button', onclick: () => setSelection('invert') }, [el('span', { text: 'Inverter' })]);
 
     const tbody = el('tbody');
+    const progressHead = el('th', { text: 'Progresso' });
     const table = el('table', { class: 'av1-table' }, [
       el('thead', {}, [
         el('tr', {}, [
           el('th', { class: 'av1-col-check' }),
           el('th', { text: 'Arquivo' }),
-          el('th', { text: 'Tamanho' }),
-          el('th', { text: 'Duração' }),
-          el('th', { text: 'Resolução' }),
+          el('th', { text: 'Mídia' }),
           el('th', { text: 'Status' }),
-          el('th', { text: 'CRF' }),
-          el('th', { text: 'VMAF' }),
-          el('th', { text: 'Previsto' }),
-          el('th', { text: 'Progresso' }),
+          el('th', { text: 'Qualidade' }),
+          progressHead,
         ]),
       ]),
       tbody,
@@ -746,7 +666,7 @@
     const wrap = el('div', { class: 'av1-table-wrap' }, [table]);
     const empty = el('p', { class: 'av1-empty', text: 'Escaneie uma pasta para montar a fila. Nada roda até você clicar em Iniciar.' });
 
-    const node = el('section', { class: 'tool-section av1-section' }, [
+    const node = el('section', { class: 'av1-section' }, [
       head,
       el('div', { class: 'av1-toolbar' }, [selectAll, selectNone, selectInvert, el('span', { class: 'av1-toolbar-hint', text: 'A seleção vale para o próximo job.' })]),
       wrap,
@@ -755,7 +675,7 @@
 
     return {
       node,
-      ui: { queueBody: tbody, queueWrap: wrap, queueEmpty: empty, queueStatus: status },
+      ui: { queueBody: tbody, queueWrap: wrap, queueEmpty: empty, queueStatus: status, queueProgressHead: progressHead },
       sync: () => {},
     };
   }
@@ -777,6 +697,9 @@
     ui.queueBody.textContent = '';
 
     const showJob = Boolean(job);
+    // A coluna de progresso só existe quando há barra para mostrar.
+    const hideProgress = !showJob || TERMINAL.includes(job.status);
+    ui.queueProgressHead.hidden = hideProgress;
     ui.queueWrap.hidden = rows.length === 0;
     ui.queueEmpty.hidden = rows.length > 0;
     ui.queueStatus.textContent = job
@@ -802,16 +725,31 @@
 
       const statusCell = showJob
         ? el('span', { class: `av1-status av1-status-${row.status}`, text: statusLabel(row.status) })
-        : el('span', { class: 'av1-dim', text: 'Pronto' });
+        : el('span');
 
-      const progressCell = showJob
-        ? el('div', { class: 'av1-mini-progress' }, [
+      // Sem barra para job terminado: 100% já está no cabeçalho da fila e nos
+      // arquivos pulados a barra vazia só poluía.
+      const progressCell = hideProgress
+        ? null
+        : el('div', { class: 'av1-mini-progress' }, [
           el('div', { class: 'av1-mini-track' }, [
             el('div', { class: 'av1-mini-fill', style: { width: `${Math.round(row.progress || 0)}%` } }),
           ]),
           el('span', { text: `${Math.round(row.progress || 0)}%` }),
-        ])
-        : el('span', { class: 'av1-dim', text: '—' });
+        ]);
+
+      // Uma coluna por assunto: mídia (tamanho, duração, resolução) e
+      // qualidade (CRF, VMAF, tamanho previsto) em vez de seis colunas de "—".
+      const media = [
+        row.size ? fmt.bytes(row.size) : null,
+        row.duration ? fmt.duration(row.duration) : null,
+        row.width && row.height ? `${row.width}×${row.height}` : null,
+      ].filter(Boolean);
+      const quality = [
+        row.crf === null || row.crf === undefined ? null : `CRF ${fmt.number(row.crf, 2)}`,
+        row.vmaf === null || row.vmaf === undefined ? null : `VMAF ${fmt.number(row.vmaf, 2)}`,
+        row.predictedPercent === null || row.predictedPercent === undefined ? null : fmt.percent(row.predictedPercent),
+      ].filter(Boolean);
 
       const tr = el('tr', { title: row.error || path }, [
         el('td', { class: 'av1-col-check' }, [check]),
@@ -819,14 +757,10 @@
           el('span', { class: 'av1-file-name', text: row.rel || basename(path) }),
           row.error ? el('span', { class: 'av1-file-error', text: row.error }) : null,
         ]),
-        el('td', { text: row.size ? fmt.bytes(row.size) : '—' }),
-        el('td', { text: row.duration ? fmt.duration(row.duration) : '—' }),
-        el('td', { text: row.width && row.height ? `${row.width}×${row.height}` : '—' }),
+        el('td', media.length ? { text: media.join(' · ') } : { class: 'av1-dim', text: '—' }),
         el('td', {}, [statusCell]),
-        el('td', { text: row.crf === null || row.crf === undefined ? '—' : fmt.number(row.crf, 2) }),
-        el('td', { text: row.vmaf === null || row.vmaf === undefined ? '—' : fmt.number(row.vmaf, 2) }),
-        el('td', { text: row.predictedPercent === null || row.predictedPercent === undefined ? '—' : fmt.percent(row.predictedPercent) }),
-        el('td', {}, [progressCell]),
+        el('td', quality.length ? { text: quality.join(' · ') } : { class: 'av1-dim', text: '—' }),
+        hideProgress ? el('td', { hidden: true }) : el('td', {}, [progressCell]),
       ]);
       ui.queueBody.append(tr);
     }
@@ -848,19 +782,21 @@
     const cancelBtn = el('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: cancelJob, disabled: true }, [el('span', { text: 'Cancelar' })]);
     const retryBtn = el('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: retryFailed, disabled: true }, [el('span', { text: 'Reprocessar falhas' })]);
 
-    const node = el('section', { class: 'tool-section av1-section av1-progress-panel', hidden: true }, [
+    const actions = el('div', { class: 'actions-row' }, [pauseBtn, stopFileBtn, cancelBtn, retryBtn]);
+
+    const node = el('section', { class: 'av1-section av1-progress-panel', hidden: true }, [
       title,
-      el('div', { class: 'av1-progress-head' }, [phase, percent]),
+      el('div', { class: 'av1-progress-head' }, [phase, counters, percent]),
       barWrap,
-      counters,
       attempts,
-      el('div', { class: 'actions-row' }, [pauseBtn, stopFileBtn, cancelBtn, retryBtn]),
+      actions,
     ]);
 
     return {
       node,
       ui: {
         progressPanel: node,
+        progressActions: actions,
         progressBar: bar,
         progressPercent: percent,
         progressPhase: phase,
@@ -890,6 +826,14 @@
 
     const running = job.status === 'running';
     const paused = job.status === 'paused' || job.status === 'interrupted';
+
+    // Terminado, o painel sai de cena: o resultado é que responde. Antes só
+    // sobravam três botões desabilitados e as tentativas de CRF na tela.
+    if (job.status === 'done') {
+      ui.progressPanel.hidden = true;
+      return;
+    }
+    ui.progressActions.hidden = TERMINAL.includes(job.status);
     const current = job.rows?.[job.currentIndex] || job.rows?.find((r) => r.status === 'encoding' || r.status === 'analyzing');
     const stats = job.stats || C.aggregate(job.rows || []);
     const eta = job.eta || {};
@@ -910,18 +854,18 @@
     }
 
     const parts = [
-      `${stats.done}/${stats.files} concluído(s)`,
+      `${stats.done}/${stats.files}`,
       stats.failed ? `${stats.failed} falha(s)` : null,
       stats.skipped ? `${stats.skipped} pulado(s)` : null,
       running || paused ? `restante ${fmt.eta(eta.remainingSeconds)}` : null,
-      running || paused ? `estimativa: ${eta.source || '—'}` : null,
       stats.savedPercent !== null ? `economia ${fmt.percent(stats.savedPercent)}` : null,
     ].filter(Boolean);
     ui.progressCounters.textContent = parts.join(' · ');
+    ui.progressCounters.title = eta.source ? `Estimativa: ${eta.source}` : '';
 
     // Tentativas de CRF do arquivo atual: mostra a busca acontecendo.
     ui.attemptsBox.textContent = '';
-    if (current?.attempts?.length) {
+    if (current?.attempts?.length && running) {
       ui.attemptsBox.append(el('span', { class: 'av1-attempts-label', text: 'Tentativas de CRF:' }));
       for (const attempt of current.attempts) {
         const ok = attempt.vmaf !== null && job.options && attempt.vmaf >= job.options.minVmaf;
@@ -999,7 +943,8 @@
   /* ------------------------------------------------------------ resultado */
 
   function buildResults() {
-    const tiles = el('div', { class: 'stat-grid' });
+    const tiles = el('div', { class: 'av1-stats' });
+    const note = el('p', { class: 'av1-stats-note' });
     const failedList = el('div', { class: 'av1-failures' });
 
     const csvBtn = el('button', { class: 'btn btn-secondary', type: 'button', onclick: () => downloadReport('csv') }, [el('span', { text: 'Baixar CSV' })]);
@@ -1017,14 +962,15 @@
       onclick: applyRelaxed,
     }, [el('span', { text: 'Repetir com critérios mais folgados' })]);
 
-    const node = el('section', { class: 'tool-section av1-section', hidden: true }, [
+    const node = el('section', { class: 'av1-section', hidden: true }, [
       el('h3', { class: 'section-title', text: 'Resultado' }),
       tiles,
+      note,
       failedList,
       el('div', { class: 'actions-row' }, [newRunBtn, csvBtn, jsonBtn, openBtn, relaxBtn]),
     ]);
 
-    return { node, ui: { resultsPanel: node, resultTiles: tiles, failuresBox: failedList, relaxBtn }, sync: () => {} };
+    return { node, ui: { resultsPanel: node, resultTiles: tiles, resultNote: note, failuresBox: failedList, relaxBtn }, sync: () => {} };
   }
 
   function renderResults() {
@@ -1041,26 +987,30 @@
     }
     ui.resultsPanel.hidden = false;
 
+    // Quatro números, uma linha. O que era "hint" de cada cartão virou uma
+    // única nota abaixo da faixa — o mesmo dado, sem quatro parágrafos.
     const tiles = [
-      { value: `${stats.done}/${stats.files}`, label: 'Arquivos', hint: `${stats.failed} falha(s) · ${stats.skipped} pulado(s)` },
-      {
-        value: stats.savedPercent === null ? '—' : fmt.percent(stats.savedPercent),
-        label: 'Economia',
-        hint: stats.inputBytes ? `${fmt.bytes(stats.inputBytes)} → ${fmt.bytes(stats.outputBytes)}` : 'sem dados de tamanho',
-      },
-      { value: stats.avgVmaf === null ? '—' : fmt.number(stats.avgVmaf, 2), label: 'VMAF médio', hint: 'quanto maior, mais fiel ao original' },
-      { value: stats.avgCrf === null ? '—' : fmt.number(stats.avgCrf, 2), label: 'CRF médio', hint: 'escolhido pelo ab-av1' },
-      { value: fmt.duration(stats.elapsedSeconds), label: 'Tempo', hint: 'soma dos arquivos concluídos' },
+      { value: `${stats.done}/${stats.files}`, label: 'arquivos' },
+      { value: stats.savedPercent === null ? '—' : fmt.percent(stats.savedPercent), label: 'economia' },
+      { value: stats.avgVmaf === null ? '—' : fmt.number(stats.avgVmaf, 2), label: 'VMAF médio' },
+      { value: stats.avgCrf === null ? '—' : fmt.number(stats.avgCrf, 2), label: 'CRF médio' },
+      { value: fmt.duration(stats.elapsedSeconds), label: 'tempo' },
     ];
 
     ui.resultTiles.textContent = '';
     for (const tile of tiles) {
-      ui.resultTiles.append(el('div', { class: 'stat-tile' }, [
-        el('span', { class: 'stat-value', text: tile.value }),
-        el('span', { class: 'stat-label', text: tile.label }),
-        el('span', { class: 'stat-hint', text: tile.hint }),
+      ui.resultTiles.append(el('div', { class: 'av1-stat' }, [
+        el('span', { class: 'av1-stat-value', text: tile.value }),
+        el('span', { class: 'av1-stat-label', text: tile.label }),
       ]));
     }
+
+    const note = [
+      stats.failed ? `${stats.failed} falha(s)` : null,
+      stats.skipped ? `${stats.skipped} pulado(s)` : null,
+      stats.inputBytes ? `${fmt.bytes(stats.inputBytes)} → ${fmt.bytes(stats.outputBytes)}` : 'sem dados de tamanho',
+    ].filter(Boolean);
+    ui.resultNote.textContent = note.join(' · ');
 
     ui.failuresBox.textContent = '';
     const failed = (job.rows || []).filter((row) => row.status === 'failed');
@@ -1107,7 +1057,7 @@
     if (!state.job) return;
     const suffix = kind === 'csv' ? 'report.csv' : 'report.json';
     try {
-      const response = await fetch(apiUrl(`/api/jobs/${state.job.id}/${suffix}`));
+      const response = await fetch(`/api/jobs/${state.job.id}/${suffix}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -1137,7 +1087,7 @@
 
   function buildHistory() {
     const list = el('div', { class: 'av1-history' });
-    const node = el('section', { class: 'tool-section av1-section', hidden: true }, [
+    const node = el('section', { class: 'av1-section', hidden: true }, [
       el('h3', { class: 'section-title', text: 'Histórico' }),
       list,
     ]);
@@ -1341,7 +1291,6 @@
       renderJob();
       startPolling();
       focusPanel(job.rows?.some((row) => row.status === 'pending') ? state.ui.progressPanel : state.ui.resultsPanel);
-      state.ctx.toast(`Job iniciado: ${files.length} arquivo(s).`, 'success');
       refreshJobs();
     } catch (err) {
       state.ctx.toast(`Falha ao iniciar: ${err.message}`, 'error');
@@ -1426,9 +1375,9 @@
   }
 
   /**
-   * O formulário é mais alto que o modal: ao iniciar (ou abrir um job do
-   * histórico), rola até o painel que importa. Sem isso o encode roda fora da
-   * tela — foi o que as capturas revelaram.
+   * O formulário é mais alto que a janela: ao iniciar (ou abrir um job do
+   * histórico), rola até o painel que importa. Sem isso o encode roda fora
+   * da tela.
    */
   function focusPanel(node) {
     if (!node || typeof node.scrollIntoView !== 'function') return;
@@ -1614,13 +1563,5 @@
 
   /* ------------------------------------------------------------- registro */
 
-  B.register({
-    id: 'av1-encoder',
-    name: 'Codificador AV1',
-    icon: '🎬',
-    badge: 'novo',
-    description: 'Codifica um lote em AV1 com CRF escolhido por VMAF: fila, progresso real, pausa, relatório de economia e histórico persistente.',
-    tagline: 'ab-av1 · SVT-AV1 · lote',
-    init,
-  });
+  Shell.register({ id: 'av1-encoder', init });
 })(window);
