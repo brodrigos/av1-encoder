@@ -83,18 +83,6 @@
 .av1-runner-text strong { font-size: 0.85rem; font-weight: 500; }
 .av1-runner-text span { font-size: 0.72rem; color: var(--dim); }
 
-.av1-tag {
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  padding: 2px 8px;
-  border-radius: 99px;
-  border: 1px solid var(--border);
-  color: var(--dim);
-}
-
-.av1-tag-warn { color: var(--warning); border-color: rgba(251, 191, 36, 0.32); }
-
 .av1-runner-warn {
   flex: 1 1 100%;
   display: flex;
@@ -245,7 +233,8 @@
   white-space: nowrap;
 }
 
-.av1-table th[hidden] { display: none; }
+.av1-table th[hidden],
+.av1-table td[hidden] { display: none; }
 
 .av1-table th {
   position: sticky;
@@ -527,13 +516,13 @@
 .av1-history-stat { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: auto; }
 .av1-history-date { color: var(--dim); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
 
-.av1-history-row .btn-ghost {
+.av1-history-row .av1-linkbtn {
   opacity: 0;
   transition: opacity 0.16s;
 }
 
-.av1-history-row:hover .btn-ghost,
-.av1-history-row.is-active .btn-ghost { opacity: 1; }
+.av1-history-row:hover .av1-linkbtn,
+.av1-history-row.is-active .av1-linkbtn { opacity: 1; }
 
 /* ------------------------------------------------------------------- log */
 

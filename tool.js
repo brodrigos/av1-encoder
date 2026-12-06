@@ -186,6 +186,7 @@
       if (active && !state.job) await openJob(active.id, { quiet: true });
       updateFooter();
     } catch (err) {
+      console.warn('[AV1] serviço local indisponível:', err.message);
       state.online = false;
       state.ui.main.hidden = true;
       state.ctx.setFooter(null);
@@ -207,7 +208,8 @@
       `ffmpeg ${ffmpeg.version || (ffmpeg.ok ? 'ok' : 'ausente')}`,
       `${env.cpuCount} núcleos`,
       env.platform,
-    ];
+      env.fake ? 'modo teste' : null,
+    ].filter(Boolean);
 
     card.append(
       el('span', { class: 'av1-dot' }),
@@ -215,7 +217,6 @@
         el('strong', { text: abOk ? 'Serviço local ativo' : 'Serviço ativo, mas o ab-av1 não respondeu' }),
         el('span', { text: facts.join(' · ') }),
       ]),
-      env.fake ? el('span', { class: 'av1-tag av1-tag-warn', text: 'modo teste' }) : null,
       el('button', {
         class: 'btn btn-ghost btn-sm',
         type: 'button',
@@ -243,7 +244,7 @@
       el('span', { class: 'av1-dot' }),
       el('div', { class: 'av1-runner-text' }, [
         el('strong', { text: 'Serviço local offline' }),
-        el('span', { text: error?.message || 'Não foi possível falar com o runner.' }),
+        el('span', { text: 'O serviço não respondeu.', title: error?.message || '' }),
       ]),
       el('div', { class: 'av1-offline-row' }, [
         el('code', { text: command }),
@@ -545,12 +546,9 @@
     const ui = {
       mode: mode.select,
       encoder: encoder.select,
-      encoderHint: encoder.hintNode,
       container: container.select,
       audio: audio.select,
       presetInput: presetRange,
-      presetValue,
-      presetHint,
       minVmaf: minVmaf.input,
       maxEncoded: maxEncoded.input,
       suffix: suffix.input,
@@ -649,11 +647,12 @@
     const selectInvert = el('button', { class: 'av1-linkbtn', type: 'button', onclick: () => setSelection('invert') }, [el('span', { text: 'Inverter' })]);
 
     const tbody = el('tbody');
+    const checkHead = el('th', { class: 'av1-col-check' });
     const progressHead = el('th', { text: 'Progresso' });
     const table = el('table', { class: 'av1-table' }, [
       el('thead', {}, [
         el('tr', {}, [
-          el('th', { class: 'av1-col-check' }),
+          checkHead,
           el('th', { text: 'Arquivo' }),
           el('th', { text: 'Mídia' }),
           el('th', { text: 'Status' }),
@@ -675,7 +674,7 @@
 
     return {
       node,
-      ui: { queueBody: tbody, queueWrap: wrap, queueEmpty: empty, queueStatus: status, queueProgressHead: progressHead },
+      ui: { queueBody: tbody, queueWrap: wrap, queueEmpty: empty, queueStatus: status, queueCheckHead: checkHead, queueProgressHead: progressHead },
       sync: () => {},
     };
   }
@@ -697,6 +696,8 @@
     ui.queueBody.textContent = '';
 
     const showJob = Boolean(job);
+    // Com um job em tela não há o que marcar: a seleção vale para o próximo.
+    ui.queueCheckHead.hidden = showJob;
     // A coluna de progresso só existe quando há barra para mostrar.
     const hideProgress = !showJob || TERMINAL.includes(job.status);
     ui.queueProgressHead.hidden = hideProgress;
@@ -710,12 +711,10 @@
 
     for (const row of rows) {
       const path = row.path;
-      const checked = !showJob && state.selected.has(path);
-      const check = el('input', {
+      const check = showJob ? null : el('input', {
         type: 'checkbox',
         class: 'av1-check',
-        checked,
-        disabled: showJob,
+        checked: state.selected.has(path),
         onchange: (event) => {
           if (event.target.checked) state.selected.add(path);
           else state.selected.delete(path);
@@ -752,7 +751,7 @@
       ].filter(Boolean);
 
       const tr = el('tr', { title: row.error || path }, [
-        el('td', { class: 'av1-col-check' }, [check]),
+        showJob ? el('td', { hidden: true }) : el('td', { class: 'av1-col-check' }, [check]),
         el('td', { class: 'av1-col-name' }, [
           el('span', { class: 'av1-file-name', text: row.rel || basename(path) }),
           row.error ? el('span', { class: 'av1-file-error', text: row.error }) : null,
@@ -1124,7 +1123,7 @@
           el('span', { class: 'av1-history-date', text: formatDate(job.createdAt) }),
         ]),
         el('button', {
-          class: 'btn btn-ghost btn-sm',
+          class: 'av1-linkbtn',
           type: 'button',
           title: 'Remover do histórico',
           onclick: () => removeJob(job.id),
@@ -1203,7 +1202,7 @@
       onclick: () => { state.logEntries = []; renderLog(); },
     }, [el('span', { text: 'Limpar' })]);
 
-    const node = el('details', { class: 'av1-details av1-log-panel' }, [
+    const node = el('details', { class: 'av1-details' }, [
       el('summary', { text: 'Registro do job' }),
       el('div', { class: 'av1-log-toolbar' }, [
         filter,
@@ -1214,7 +1213,7 @@
       list,
     ]);
 
-    return { node, ui: { logPanel: node, logList: list }, sync: () => {} };
+    return { node, ui: { logList: list }, sync: () => {} };
   }
 
   function visibleLogEntries() {
@@ -1429,7 +1428,7 @@
         }
         if (data.parent) {
           list.append(el('button', {
-            class: 'av1-browser-row is-dir',
+            class: 'av1-browser-row',
             type: 'button',
             onclick: () => load(data.parent),
           }, [el('span', { class: 'av1-browser-icon', text: '↰' }), el('span', { text: 'Pasta acima' })]));
@@ -1437,7 +1436,7 @@
         for (const entry of data.entries) {
           if (!entry.isDir) continue;
           list.append(el('button', {
-            class: 'av1-browser-row is-dir',
+            class: 'av1-browser-row',
             type: 'button',
             ondblclick: () => load(entry.path),
             onclick: () => load(entry.path),
