@@ -67,31 +67,31 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function corsHeaders(req) {
-  const origin = req.headers.origin;
-  if (!origin) return {};
-  // Aceita a página servida em outra porta local.
-  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
-    return {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Max-Age': '600',
-      Vary: 'Origin',
-    };
-  }
-  return {};
-}
+/* Só a própria página fala com o serviço.
+ *
+ * Antes o runner respondia CORS para qualquer origem em localhost, porque a
+ * página era servida por outra porta (o dashboard). Agora a página é servida
+ * pelo próprio runner, na mesma origem, então aceitar outra origem só abria
+ * superfície: qualquer página local conseguiria varrer pastas e disparar
+ * encodes. Devolve o motivo da recusa, ou null quando a requisição é aceita.
+ *
+ * Requisição sem Origin (curl, CLI, testes) passa — só navegador anexa o
+ * header. E o Host precisa ser loopback, o que também fecha DNS rebinding,
+ * já que nele a origem e o Host coincidem por construção.
+ */
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
-function sendJsonCors(req, res, status, payload) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-    ...corsHeaders(req),
-  });
-  res.end(body);
+function forbiddenOrigin(req) {
+  const host = req.headers.host || '';
+  if (!LOOPBACK_HOST.test(host)) return `host não local: ${host}`;
+  const origin = req.headers.origin;
+  if (!origin) return null;
+  try {
+    if (new URL(origin).host.toLowerCase() === host.toLowerCase()) return null;
+  } catch {
+    /* Origin malformado: cai como origem estranha. */
+  }
+  return `origem não permitida: ${origin}`;
 }
 
 function readBody(req, limit = MAX_BODY) {
@@ -136,7 +136,6 @@ async function serveFile(req, res, filePath) {
       'Content-Type': MIME[extname(filePath).toLowerCase()] || 'application/octet-stream',
       'Content-Length': data.length,
       'Cache-Control': 'no-store',
-      ...corsHeaders(req),
     });
     res.end(data);
     return true;
@@ -336,8 +335,14 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   const path = decodeURIComponent(url.pathname);
 
+  const blocked = forbiddenOrigin(req);
+  if (blocked) {
+    return sendJson(res, 403, { error: 'Somente a própria página pode falar com o serviço.', detail: blocked });
+  }
+
+  // Preflight de outra origem já foi barrado acima; aqui só resta o caso local.
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, corsHeaders(req));
+    res.writeHead(204, { Allow: 'GET,POST,DELETE,OPTIONS', 'Cache-Control': 'no-store' });
     return res.end();
   }
 
@@ -345,7 +350,7 @@ const server = createServer(async (req, res) => {
     /* ---------------------------------------------------------- estado */
     if (path === '/api/status' && req.method === 'GET') {
       const env = await environment();
-      return sendJsonCors(req, res, 200, {
+      return sendJson(res, 200, {
         name: 'Codificador AV1',
         version: C.VERSION,
         ...env,
@@ -359,7 +364,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/browse' && req.method === 'GET') {
       const target = url.searchParams.get('path') || '';
       const all = url.searchParams.get('all') === '1';
-      return sendJsonCors(req, res, 200, await browse(target, { all }));
+      return sendJson(res, 200, await browse(target, { all }));
     }
 
     if (path === '/api/scan' && req.method === 'POST') {
@@ -370,7 +375,7 @@ const server = createServer(async (req, res) => {
         extensions: body.extensions || null,
         maxFiles: Math.min(Number(body.maxFiles) || 5000, 20000),
       });
-      return sendJsonCors(req, res, 200, result);
+      return sendJson(res, 200, result);
     }
 
     if (path === '/api/probe' && req.method === 'POST') {
@@ -386,7 +391,7 @@ const server = createServer(async (req, res) => {
         }
       });
       await Promise.all(workers);
-      return sendJsonCors(req, res, 200, { results });
+      return sendJson(res, 200, { results });
     }
 
     /* ------------------------------------------------------- plano */
@@ -416,7 +421,7 @@ const server = createServer(async (req, res) => {
           }),
         ),
       }));
-      return sendJsonCors(req, res, 200, {
+      return sendJson(res, 200, {
         options,
         warnings,
         rows,
@@ -432,7 +437,7 @@ const server = createServer(async (req, res) => {
 
     /* --------------------------------------------------------- jobs */
     if (path === '/api/jobs' && req.method === 'GET') {
-      return sendJsonCors(req, res, 200, { jobs: await manager.list() });
+      return sendJson(res, 200, { jobs: await manager.list() });
     }
 
     if (path === '/api/jobs' && req.method === 'POST') {
@@ -445,7 +450,7 @@ const server = createServer(async (req, res) => {
       });
       // Devolve o job completo: a interface já desenha a fila sem esperar o
       // primeiro poll (evita a tabela vazia por um ciclo).
-      return sendJsonCors(req, res, 201, { job: manager.get(summary.id) });
+      return sendJson(res, 201, { job: manager.get(summary.id) });
     }
 
     const jobMatch = path.match(/^\/api\/jobs\/([^/]+)(?:\/([a-z.-]+))?$/);
@@ -454,33 +459,33 @@ const server = createServer(async (req, res) => {
 
       if (!action && req.method === 'GET') {
         const logSince = Number(url.searchParams.get('logSince') || 0);
-        return sendJsonCors(req, res, 200, { job: manager.get(id, { logSince }) });
+        return sendJson(res, 200, { job: manager.get(id, { logSince }) });
       }
 
       if (!action && req.method === 'DELETE') {
-        return sendJsonCors(req, res, 200, await manager.remove(id));
+        return sendJson(res, 200, await manager.remove(id));
       }
 
       if (action === 'log' && req.method === 'GET') {
         const since = Number(url.searchParams.get('since') || 0);
         const lines = await manager.logTail(id, since, Math.min(Number(url.searchParams.get('limit') || 800), 5000));
-        return sendJsonCors(req, res, 200, { lines });
+        return sendJson(res, 200, { lines });
       }
 
       if (action === 'pause' && req.method === 'POST') {
-        return sendJsonCors(req, res, 200, { job: await manager.pause(id) });
+        return sendJson(res, 200, { job: await manager.pause(id) });
       }
       if (action === 'resume' && req.method === 'POST') {
-        return sendJsonCors(req, res, 200, { job: await manager.resume(id) });
+        return sendJson(res, 200, { job: await manager.resume(id) });
       }
       if (action === 'cancel' && req.method === 'POST') {
-        return sendJsonCors(req, res, 200, { job: await manager.cancel(id) });
+        return sendJson(res, 200, { job: await manager.cancel(id) });
       }
       if (action === 'stop-current' && req.method === 'POST') {
-        return sendJsonCors(req, res, 200, await manager.stopCurrent(id));
+        return sendJson(res, 200, await manager.stopCurrent(id));
       }
       if (action === 'retry-failed' && req.method === 'POST') {
-        return sendJsonCors(req, res, 200, await manager.retryFailed(id));
+        return sendJson(res, 200, await manager.retryFailed(id));
       }
       if (action === 'report.csv' && req.method === 'GET') {
         const job = manager.get(id);
@@ -489,13 +494,12 @@ const server = createServer(async (req, res) => {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="relatorio-av1-${id}.csv"`,
           'Cache-Control': 'no-store',
-          ...corsHeaders(req),
         });
         return res.end(`\uFEFF${csv}`);
       }
       if (action === 'report.json' && req.method === 'GET') {
         const job = manager.get(id);
-        return sendJsonCors(req, res, 200, C.toReport(job.rows || []));
+        return sendJson(res, 200, C.toReport(job.rows || []));
       }
     }
 
@@ -504,7 +508,7 @@ const server = createServer(async (req, res) => {
       const body = await readJson(req);
       const target = body.path;
       if (!target || !existsSync(target)) {
-        return sendJsonCors(req, res, 400, { error: 'Caminho não encontrado.' });
+        return sendJson(res, 400, { error: 'Caminho não encontrado.' });
       }
       const isFile = statSync(target).isFile();
       const cmd = platform() === 'win32' ? 'explorer.exe' : platform() === 'darwin' ? 'open' : 'xdg-open';
@@ -512,28 +516,28 @@ const server = createServer(async (req, res) => {
       try {
         spawn(cmd, cmdArgs, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
       } catch (err) {
-        return sendJsonCors(req, res, 500, { error: `Falha ao abrir o explorador: ${err.message}` });
+        return sendJson(res, 500, { error: `Falha ao abrir o explorador: ${err.message}` });
       }
-      return sendJsonCors(req, res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true });
     }
 
     /* ---------------------------------------------------------- estático */
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return sendJsonCors(req, res, 405, { error: 'método não permitido' });
+      return sendJson(res, 405, { error: 'método não permitido' });
     }
 
     const rel = path === '/' ? '/standalone.html' : path;
     const filePath = safeJoin(ROOT, rel);
-    if (!filePath) return sendJsonCors(req, res, 403, { error: 'acesso negado' });
+    if (!filePath) return sendJson(res, 403, { error: 'acesso negado' });
     // Não serve dados de execução nem configuração de repositório.
     if (/[\\/](\.data|\.git)([\\/]|$)/.test(filePath)) {
-      return sendJsonCors(req, res, 403, { error: 'acesso negado' });
+      return sendJson(res, 403, { error: 'acesso negado' });
     }
     if (await serveFile(req, res, filePath)) return;
-    return sendJsonCors(req, res, 404, { error: 'arquivo não encontrado', path: rel });
+    return sendJson(res, 404, { error: 'arquivo não encontrado', path: rel });
   } catch (err) {
     const status = err.status || 500;
-    return sendJsonCors(req, res, status, { error: err.message || 'erro interno' });
+    return sendJson(res, status, { error: err.message || 'erro interno' });
   }
 });
 

@@ -244,6 +244,6 @@ em Retomar; os arquivos pendentes voltam para a fila.
 
 ## Segurança
 
-- O runner escuta apenas em `127.0.0.1` e aceita CORS de `localhost`/`127.0.0.1`.
+- O runner escuta apenas em `127.0.0.1` e recusa requisição de outra origem: só a própria página, servida por ele, fala com o serviço. Requisição sem `Origin` (curl, CLI) continua valendo, e `Host` precisa ser loopback.
 - Nada é enviado para a internet; não há telemetria nem upload.
 - O navegador só recebe caminhos e números; a execução é local.

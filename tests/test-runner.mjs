@@ -299,7 +299,7 @@ function rawRequest(port, path, { method = 'GET', body = null, headers = {} } = 
   });
 }
 
-await test('servidor HTTP: status, estático, varredura, job, CSV e CORS', async () => {
+await test('servidor HTTP: status, estático, varredura, job, CSV e origem', async () => {
   const port = freePort();
   const dataDir = await makeWorkdir();
   const work = await makeWorkdir();
@@ -328,12 +328,34 @@ await test('servidor HTTP: status, estático, varredura, job, CSV e CORS', async
     eq(status.encoder.ok, true);
     ok(status.cpuCount >= 1);
 
-    // CORS só para origens locais
-    const cors = await rawRequest(port, '/api/status', { headers: { Origin: 'http://127.0.0.1:8899' } });
-    eq(cors.status, 200);
-    eq(cors.headers['access-control-allow-origin'], 'http://127.0.0.1:8899');
-    const foreign = await rawRequest(port, '/api/status', { headers: { Origin: 'http://evil.example' } });
-    eq(foreign.headers['access-control-allow-origin'], undefined);
+    // Só a própria página fala com o serviço: nada de CORS, outra origem leva 403.
+    const mesmaOrigem = await rawRequest(port, '/api/status', { headers: { Origin: `http://127.0.0.1:${port}` } });
+    eq(mesmaOrigem.status, 200);
+    eq(mesmaOrigem.headers['access-control-allow-origin'], undefined);
+
+    const outraPorta = await rawRequest(port, '/api/status', { headers: { Origin: 'http://127.0.0.1:8899' } });
+    eq(outraPorta.status, 403);
+    eq(outraPorta.headers['access-control-allow-origin'], undefined);
+
+    const estranha = await rawRequest(port, '/api/status', { headers: { Origin: 'http://evil.example' } });
+    eq(estranha.status, 403);
+
+    // É isso que impede uma página qualquer de disparar um encode.
+    const postFora = await rawRequest(port, '/api/scan', {
+      method: 'POST',
+      body: JSON.stringify({ path: work }),
+      headers: { Origin: 'http://127.0.0.1:8899' },
+    });
+    eq(postFora.status, 403);
+
+    // Preflight segue a mesma regra e não devolve permissão de origem.
+    const preflight = await rawRequest(port, '/api/scan', { method: 'OPTIONS', headers: { Origin: 'http://127.0.0.1:8899' } });
+    eq(preflight.status, 403);
+    eq(preflight.headers['access-control-allow-origin'], undefined);
+
+    // Host que não é loopback é recusado (DNS rebinding).
+    const rebind = await rawRequest(port, '/api/status', { headers: { Host: 'evil.example' } });
+    eq(rebind.status, 403);
 
     // Estático
     const page = await rawRequest(port, '/');
