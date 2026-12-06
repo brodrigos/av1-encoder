@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    name: Núcleo, runner e codificação
+    name: Núcleo, runner, codificação e painel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,7 @@ jobs:
           node --check cli/av1-batch.mjs
           node --check tests/test-core.mjs
           node --check tests/test-runner.mjs
+          node --check tests/test-ui.mjs
 
       - name: Núcleo (parsing real, opções, fila, relatório)
         run: node tests/test-core.mjs
@@ -35,6 +36,12 @@ jobs:
 
       - name: Codificação UTF-8
         run: node tests/check-encoding.mjs
+
+      - name: Painel (jsdom)
+        working-directory: tests
+        run: |
+          npm ci --no-audit --no-fund
+          node test-ui.mjs
 
       - name: CLI em modo seco
         run: |
