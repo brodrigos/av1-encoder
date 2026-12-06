@@ -5,9 +5,6 @@ tests/node_modules/
 # Dados de execução (fila, histórico, logs)
 .data/
 
-# Capturas geradas pelo tests/shots.mjs (as de docs/ são versionadas)
-tests/shots/
-
 # Sistema / editor
 .DS_Store
 Thumbs.db

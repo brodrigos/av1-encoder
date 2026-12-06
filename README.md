@@ -2,33 +2,27 @@
 
 Codifica um lote de vídeos em AV1 com **CRF escolhido por VMAF**, usando
 [ab-av1](https://github.com/alexheretic/ab-av1) por baixo. Nasceu do
-`conversor_av1_gui.py` (a interface Tkinter em `D:\AI\ab-av1`) e virou uma
-ferramenta do **Brodrigos Dashboard** — com as melhorias que a interface antiga
-não tinha.
+`conversor_av1_gui.py` (a interface Tkinter em `D:\AI\ab-av1`) e virou este app
+independente — com as melhorias que a interface antiga não tinha.
 
-Projeto independente, sem dependências npm. Funciona de três formas:
+Projeto independente, sem dependências npm. Duas interfaces:
 
 | Interface | Como | Depende de |
 |---|---|---|
-| **Ferramenta do dashboard** | `manifest.json` + `tool.js` + `tool.css` | o hub e o serviço local |
-| **App standalone** | `iniciar-av1-encoder.cmd` → `http://127.0.0.1:8901` | Node.js, ab-av1, ffmpeg |
+| **App** | `iniciar-av1-encoder.cmd` → `http://127.0.0.1:8901` | Node.js, ab-av1, ffmpeg |
 | **CLI** | `node cli/av1-batch.mjs <pastas...>` | Node.js, ab-av1, ffmpeg |
 
-O núcleo (`lib/av1-core.js`) é o mesmo nos três: validação de opções, montagem
+O núcleo (`lib/av1-core.js`) é o mesmo nos dois: validação de opções, montagem
 dos argumentos do ab-av1, leitura da saída, planejamento da fila, economia e
 relatório vivem num único lugar — e é o que os testes exercitam.
 
-![Ferramenta no dashboard](docs/ferramenta.png)
-
-![Fila, tentativas de CRF e resultado](docs/andamento.png)
-
-![App standalone](docs/standalone.png)
+![Painel do Codificador AV1](docs/app.webp)
 
 
 ## Por que existe um serviço local
 
-O navegador não pode executar `ab-av1`. O dashboard é estático, então a
-ferramenta conversa por HTTP com o **runner** (`runner/server.mjs`), que:
+O navegador não pode executar `ab-av1`, então a página conversa por HTTP com o
+**runner** (`runner/server.mjs`), que:
 
 - escuta **somente em 127.0.0.1**;
 - varre pastas e lê metadados com `ffprobe`;
@@ -37,7 +31,7 @@ ferramenta conversa por HTTP com o **runner** (`runner/server.mjs`), que:
 - serve o próprio app standalone.
 
 ```
-navegador (dashboard 8899 ou standalone 8901)
+navegador (http://127.0.0.1:8901)
         │  HTTP/JSON
         ▼
 runner 127.0.0.1:8901  ──spawn──▶  ab-av1  ──spawn──▶  ffmpeg / SvtAv1EncApp
@@ -57,21 +51,18 @@ runner 127.0.0.1:8901  ──spawn──▶  ab-av1  ──spawn──▶  ffmpe
 ## Instalar
 
 ```bash
-# 1. clonar ao lado do hub
 git clone https://github.com/brodrigos/av1-encoder av1-encoder
+cd av1-encoder
 
-# 2. apontar o hub para a ferramenta (dashboard/tools.json)
-{ "paths": ["./tools", "../webchat-memory-importer", "../av1-encoder"] }
-
-# 3. iniciar o serviço local
-node runner/server.mjs          # ou: iniciar-av1-encoder.cmd (Windows)
+# inicia o serviço local (ou: iniciar-av1-encoder.cmd no Windows)
+node runner/server.mjs
 ```
 
-Abra o Brodrigos Dashboard: a ferramenta aparece no menu e nos cartões.
-Sem o hub, o mesmo comando abre o app standalone em `http://127.0.0.1:8901`.
+O runner abre a página em `http://127.0.0.1:8901`. Ele precisa estar rodando
+para o painel funcionar: é quem serve a interface e executa o ab-av1. Offline,
+o painel mostra o comando para iniciar o serviço em vez de um erro seco.
 
-O runner precisa estar rodando para o painel funcionar. Offline, a ferramenta
-mostra o passo a passo em vez de um erro seco.
+![Serviço local offline](docs/offline.webp)
 
 ## O que melhorou em relação à interface antiga
 
@@ -103,6 +94,8 @@ encode. Cada item abaixo tem código e teste neste repositório.
 4. **Codificar** — `ab-av1 auto-encode` repete a busca (ou usa o cache de
    amostras) e gera o arquivo no contêiner escolhido.
 5. **Medir** — VMAF, CRF, tamanho final, economia e tempo por arquivo.
+
+![Fila e resultado](docs/fila.webp)
 
 ### Modos
 
@@ -188,7 +181,7 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | `GET /api/jobs/:id/report.csv\|report.json` | relatório |
 | `DELETE /api/jobs/:id` | remove do histórico |
 | `POST /api/reveal` | abre a pasta no explorador |
-| `GET /tools/...` | arquivos estáticos (usado pelo hub) |
+| `GET /...` | arquivos estáticos da interface |
 
 ## Variáveis de ambiente
 
@@ -217,10 +210,10 @@ GPU e sem tocar no seu acervo. A CI roda núcleo, runner e codificação.
 
 ```
 av1-encoder/
-├── manifest.json           # descoberta pelo hub
-├── tool.js / tool.css      # painel (dashboard e standalone)
-├── standalone.html/.js     # shell mínimo quando não há hub
-├── shell.css               # tokens/componentes do standalone
+├── standalone.html         # página
+├── standalone.js           # shell mínimo da página
+├── tool.js / tool.css      # painel
+├── shell.css               # tokens/componentes base
 ├── iniciar-av1-encoder.cmd # launcher Windows
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
@@ -234,7 +227,7 @@ av1-encoder/
 ## Problemas comuns
 
 **"Serviço local offline"** — inicie `node runner/server.mjs` (ou o `.cmd`). Se
-trocou a porta com `--port`, ajuste o endereço no cartão de offline.
+trocou a porta com `--port`, abra a página nessa porta.
 
 **"ab-av1 não encontrado"** — `cargo install ab-av1`; se já existe fora do PATH,
 defina `AB_AV1_PATH` **antes** de iniciar o runner.
