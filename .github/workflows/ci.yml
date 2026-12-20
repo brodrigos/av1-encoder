@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    name: Núcleo, runner, codificação e painel
+    name: Núcleo, runner, atualizador, codificação e painel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,7 @@ jobs:
           node --check cli/av1-batch.mjs
           node --check tests/test-core.mjs
           node --check tests/test-runner.mjs
+          node --check tests/test-updater.mjs
           node --check tests/test-ui.mjs
 
       - name: Núcleo (parsing real, opções, fila, relatório)
@@ -33,6 +34,9 @@ jobs:
 
       - name: Runner (fila, cancelamento, persistência, HTTP)
         run: node tests/test-runner.mjs
+
+      - name: Atualizador do AppImage (versão, SHA256, troca do arquivo)
+        run: node tests/test-updater.mjs
 
       - name: Codificação UTF-8
         run: node tests/check-encoding.mjs
