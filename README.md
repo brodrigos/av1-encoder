@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.0.0-x86_64.AppImage
-./Codificador_AV1-1.0.0-x86_64.AppImage              # abre o painel no navegador
-./Codificador_AV1-1.0.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.1.0-x86_64.AppImage
+./Codificador_AV1-1.1.0-x86_64.AppImage              # abre o painel no navegador
+./Codificador_AV1-1.1.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 O AppImage traz **Node.js 22, ffmpeg/ffprobe (com libsvtav1, libaom e libvmaf)
@@ -69,7 +69,19 @@ estático, então não precisa de `libfuse2` (o FUSE do kernel basta); se o sist
 não tiver FUSE (container), use `--appimage-extract-and-run`. Feito para Linux
 x86_64 com glibc (EndeavourOS, Arch, Ubuntu). A fila e o histórico ficam em
 `~/.local/share/av1-encoder` (respeita `XDG_DATA_HOME`), nunca dentro do
-AppImage, que é somente leitura. Para gerar o seu: `packaging/build-appimage.sh`.
+AppImage, que é somente leitura. Para gerar o seu: `packaging/build-appimage.sh`,
+que fixa as versões de tudo (Node, ffmpeg, ab-av1, appimagetool e runtime do
+AppImage) — nada de `latest` nem `continuous`.
+
+#### Atualização automática
+
+Rodando como AppImage, o serviço consulta o último release ao iniciar (e a
+cada 6 horas). Se houver versão mais nova, baixa o AppImage em segundo plano,
+confere o SHA256 publicado pelo GitHub e substitui o arquivo em uso; o cartão
+do serviço mostra o andamento e avisa quando a troca terminar. Feche e abra o
+serviço de novo para usar a versão nova — nada é reiniciado no meio de um
+encode. `AV1_NO_UPDATE=1` desliga. Rodando do código não há atualização
+automática: não existe arquivo para trocar.
 
 ### A partir do código
 
@@ -192,7 +204,7 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 
 | Rota | O que faz |
 |---|---|
-| `GET /api/status` | versões de ab-av1/ffmpeg/ffprobe, CPU, modo fake |
+| `GET /api/status` | versões de ab-av1/ffmpeg/ffprobe, CPU, modo fake, estado da atualização automática |
 | `GET /api/browse?path=` | navegação de pastas (unidades, subpastas) |
 | `POST /api/scan` | varredura recursiva de vídeos |
 | `POST /api/probe` | metadados via ffprobe (até 200 por chamada) |
@@ -215,19 +227,22 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | `FFMPEG_PATH` / `FFPROBE_PATH` | PATH | binários do ffmpeg |
 | `AV1_DATA_DIR` | `.data/` | onde ficam jobs e logs |
 | `AV1_ENCODER_FAKE=1` | — | encoder de mentira para testes/CI |
+| `AV1_NO_UPDATE=1` | — | desliga a atualização automática do AppImage |
 
 ## Testes
 
 ```bash
 node tests/test-core.mjs        # 38 asserções: parsing real, opções, fila, CSV
 node tests/test-runner.mjs      # fila, pausa/cancelamento, persistência e HTTP
+node tests/test-updater.mjs     # atualizador: versão, SHA256 e troca do AppImage
 node tests/check-encoding.mjs   # UTF-8 válido em todos os arquivos
 cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
 ```
 
 O `test-runner` usa o encoder fake: percorre o mesmo caminho de código
 (spawn substituído, eventos, reducer, persistência, relatório) sem mídia nem
-GPU e sem tocar no seu acervo. A CI roda núcleo, runner, codificação e painel.
+GPU e sem tocar no seu acervo. A CI roda núcleo, runner, atualizador,
+codificação e painel.
 
 ## Estrutura
 
@@ -240,6 +255,7 @@ av1-encoder/
 ├── iniciar-av1-encoder.cmd # launcher Windows
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
+├── runner/updater.mjs      # atualização automática do AppImage
 ├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
 ├── cli/av1-batch.mjs       # linha de comando
 ├── packaging/              # AppImage: AppRun, .desktop, ícone e build-appimage.sh

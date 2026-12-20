@@ -51,11 +51,24 @@
     number: (v, d = 0) => C.formatNumber(v, d),
   };
 
+  // O navegador só rejeita fetch quando não houve resposta nenhuma (serviço
+  // fora do ar). "Failed to fetch" não diz nada ao usuário; trocamos por algo
+  // que ele possa fazer.
+  const SERVICE_DOWN = 'Serviço local fora do ar. Inicie o Codificador AV1 (o AppImage ou "node runner/server.mjs") e tente de novo.';
+
   async function api(path, init = {}) {
-    const response = await fetch(path, {
-      headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+        ...init,
+      });
+    } catch (cause) {
+      const err = new Error(SERVICE_DOWN);
+      err.network = true;
+      err.cause = cause;
+      throw err;
+    }
     let payload = null;
     try { payload = await response.json(); } catch { /* sem JSON */ }
     if (!response.ok) {
@@ -109,6 +122,8 @@
 
     clearInterval(state.jobTimer);
     state.jobTimer = null;
+    clearTimeout(state.statusTimer);
+    state.statusTimer = null;
 
     const intro = el('p', {
       class: 'av1-lede',
@@ -159,6 +174,8 @@
     ctx.onClose?.(() => {
       clearInterval(state.jobTimer);
       state.jobTimer = null;
+      clearTimeout(state.statusTimer);
+      state.statusTimer = null;
     });
 
     folders.sync();
@@ -168,11 +185,15 @@
 
   /* -------------------------------------------------------------- runner */
 
-  async function checkRunner() {
+  const STATUS_REFRESH_MS = 20000;
+
+  async function checkRunner({ quiet = false } = {}) {
     const card = state.ui.statusCard;
-    card.dataset.state = 'checking';
-    card.textContent = '';
-    card.append(el('span', { class: 'av1-dot' }), el('span', { text: 'Verificando o serviço local…' }));
+    if (!quiet) {
+      card.dataset.state = 'checking';
+      card.textContent = '';
+      card.append(el('span', { class: 'av1-dot' }), el('span', { text: 'Verificando o serviço local…' }));
+    }
 
     try {
       const env = await api('/api/status');
@@ -181,11 +202,16 @@
       state.ui.main.hidden = false;
       // Sem serviço não há o que iniciar: o rodapé só aparece quando dá para usar.
       state.ctx.setFooter(state.ui.footer);
-      await refreshJobs();
-      const active = state.history.find((job) => !TERMINAL.includes(job.status));
-      if (active && !state.job) await openJob(active.id, { quiet: true });
+      if (!quiet) {
+        await refreshJobs();
+        const active = state.history.find((job) => !TERMINAL.includes(job.status));
+        if (active && !state.job) await openJob(active.id, { quiet: true });
+      }
       updateFooter();
+      scheduleStatusRefresh();
     } catch (err) {
+      clearTimeout(state.statusTimer);
+      state.statusTimer = null;
       console.warn('[AV1] serviço local indisponível:', err.message);
       state.online = false;
       state.ui.main.hidden = true;
@@ -193,6 +219,12 @@
       renderRunnerOffline(err);
       updateFooter();
     }
+  }
+
+  /** A atualização baixa em segundo plano; o cartão do serviço mostra o andamento. */
+  function scheduleStatusRefresh() {
+    clearTimeout(state.statusTimer);
+    state.statusTimer = setTimeout(() => { checkRunner({ quiet: true }); }, STATUS_REFRESH_MS);
   }
 
   function renderRunnerOnline(env) {
@@ -231,6 +263,21 @@
         el('code', { text: 'set AB_AV1_PATH=D:\\caminho\\ab-av1.exe' }),
       ]));
     }
+
+    const update = env.update;
+    const updateText = describeUpdate(update);
+    if (updateText) {
+      card.append(el('p', { class: 'av1-runner-update', 'data-status': update.status, text: updateText }));
+    }
+  }
+
+  /** Texto do cartão para o estado do atualizador do AppImage (vazio = nada a dizer). */
+  function describeUpdate(update) {
+    if (!update || !update.enabled) return '';
+    if (update.status === 'downloading') return `Atualização ${update.latest} baixando… ${Math.round(update.progress || 0)}%`;
+    if (update.status === 'ready') return `Atualização ${update.latest} pronta. Feche e abra o serviço de novo para usá-la.`;
+    if (update.status === 'error' && update.available) return `Atualização ${update.latest} disponível, mas não deu para baixar: ${update.error}`;
+    return '';
   }
 
   function renderRunnerOffline(error) {
@@ -1400,7 +1447,7 @@
     let currentPath = current;
 
     const close = () => {
-      dialog.close();
+      if (typeof dialog.close === 'function') dialog.close();
       dialog.remove();
     };
 
@@ -1449,7 +1496,8 @@
           list.append(el('p', { class: 'av1-empty', text: 'Nenhuma subpasta.' }));
         }
       } catch (err) {
-        pathLabel.textContent = `Erro: ${err.message}`;
+        // Sem resposta do serviço a mensagem é a de "fora do ar", não "Failed to fetch".
+        pathLabel.textContent = err.network ? err.message : `Erro: ${err.message}`;
       }
     }
 
@@ -1480,7 +1528,9 @@
     );
     dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
     document.body.append(dialog);
-    dialog.showModal();
+    // Navegador antigo (ou jsdom) sem showModal: o atributo open faz o mesmo papel.
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
     load(current);
   }
 

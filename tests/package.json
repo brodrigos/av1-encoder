@@ -2,12 +2,13 @@
   "name": "av1-encoder-tests",
   "private": true,
   "version": "0.0.0",
-  "description": "Testes do Codificador AV1: núcleo (puro), runner e painel (jsdom)",
+  "description": "Testes do Codificador AV1: núcleo (puro), runner, atualizador e painel (jsdom)",
   "type": "commonjs",
   "scripts": {
-    "test": "node test-core.mjs && node test-runner.mjs",
+    "test": "node test-core.mjs && node test-runner.mjs && node test-updater.mjs",
     "test:core": "node test-core.mjs",
     "test:runner": "node test-runner.mjs",
+    "test:updater": "node test-updater.mjs",
     "test:ui": "node test-ui.mjs"
   },
   "devDependencies": {

@@ -22,6 +22,7 @@ import { homedir, cpus, platform, arch } from 'node:os';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createJobManager, runCommand } from './worker.mjs';
+import { createUpdater } from './updater.mjs';
 
 const require = createRequire(import.meta.url);
 const C = require('../lib/av1-core.js');
@@ -54,6 +55,9 @@ const manager = createJobManager({
   // Testes e instalações paralelas podem isolar os dados.
   ...(process.env.AV1_DATA_DIR ? { dataDir: process.env.AV1_DATA_DIR } : {}),
 });
+
+// Só age quando roda dentro do AppImage (APPIMAGE definido pelo runtime).
+const updater = createUpdater({ currentVersion: C.VERSION });
 
 /* ------------------------------------------------------------------ HTTP */
 
@@ -357,6 +361,7 @@ const server = createServer(async (req, res) => {
         active: manager.hasActive(),
         jobs: manager.list().length,
         uptimeSeconds: Math.round(process.uptime()),
+        update: updater.state(),
       });
     }
 
@@ -544,6 +549,7 @@ const server = createServer(async (req, res) => {
 /* ---------------------------------------------------------------- boot */
 
 manager.init().then(() => {
+  updater.start();
   server.listen(PORT, '127.0.0.1', () => {
     const url = `http://127.0.0.1:${PORT}`;
     console.log('');

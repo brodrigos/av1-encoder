@@ -3,8 +3,8 @@
  *
  * Monta a ferramenta num DOM real com um "serviço local" de mentira e clica de
  * verdade: verifica o aviso de runner offline, o escaneamento, a seleção e o
- * POST que inicia o job. Sem jsdom instalado, sai com 0 e um aviso — a CI roda
- * só o núcleo e o runner, que não precisam de navegador.
+ * POST que inicia o job, a mensagem quando o serviço está fora e o cartão de
+ * atualização. Sem jsdom instalado, sai com 0 e um aviso.
  *
  * Uso: cd tests && npm install && node test-ui.mjs
  */
@@ -275,6 +275,69 @@ await test('layout: opções avançadas e comando de exemplo visíveis', async (
   const command = harness.body.querySelector('.av1-command');
   ok(command && command.textContent.includes('ab-av1'), 'comando de exemplo vazio');
   harness.cleanup();
+});
+
+await test('diálogo de pasta: serviço fora mostra mensagem clara, não "Failed to fetch"', async () => {
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/api/status')) {
+      return jsonResponse({
+        encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+        platform: 'linux', cpuCount: 4, fake: false,
+      });
+    }
+    if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
+    if (url.includes('/api/browse')) throw new TypeError('Failed to fetch');
+    return jsonResponse({});
+  };
+  const harness = createHarness({ fetchImpl });
+  try {
+    await sleep(60);
+    harness.buttonByText('Procurar…').dispatchEvent(new harness.window.Event('click'));
+    await sleep(80);
+    const dialog = harness.window.document.querySelector('dialog.av1-dialog');
+    ok(dialog, 'diálogo de pasta não abriu');
+    const label = dialog.querySelector('.av1-browser-path').textContent;
+    ok(label.includes('Serviço local fora do ar'), `mensagem inesperada: ${label}`);
+    ok(label.includes('node runner/server.mjs'), `mensagem deveria dizer como iniciar: ${label}`);
+    ok(!/Failed to fetch/i.test(dialog.textContent), 'não pode mostrar "Failed to fetch"');
+  } finally {
+    harness.cleanup();
+  }
+});
+
+await test('cartão do serviço mostra o andamento e o estado da atualização automática', async () => {
+  const cases = [
+    [{ enabled: true, status: 'downloading', latest: '1.2.0', progress: 42 }, ['Atualização 1.2.0 baixando… 42%']],
+    [{ enabled: true, status: 'ready', latest: '1.2.0', progress: 100 }, ['Atualização 1.2.0 pronta', 'Feche e abra o serviço']],
+    [{ enabled: true, status: 'error', available: true, latest: '1.2.0', error: 'HTTP 500' }, ['Atualização 1.2.0 disponível', 'HTTP 500']],
+    [{ enabled: true, status: 'up-to-date', latest: null, available: false }, []],
+    [{ enabled: false, status: 'disabled' }, []],
+  ];
+  for (const [update, expected] of cases) {
+    const fetchImpl = async (url) => {
+      if (url.endsWith('/api/status')) {
+        return jsonResponse({
+          encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+          platform: 'linux', cpuCount: 4, fake: false, update,
+        });
+      }
+      if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
+      return jsonResponse({});
+    };
+    const harness = createHarness({ fetchImpl });
+    try {
+      await sleep(60);
+      const node = harness.body.querySelector('.av1-runner-update');
+      if (!expected.length) {
+        ok(!node, `não deveria mostrar linha de atualização no estado ${update.status}`);
+      } else {
+        ok(node, `faltou a linha de atualização no estado ${update.status}`);
+        for (const piece of expected) ok(node.textContent.includes(piece), `"${node.textContent}" deveria conter "${piece}"`);
+      }
+    } finally {
+      harness.cleanup();
+    }
+  }
 });
 
 /* ==================================================================== */

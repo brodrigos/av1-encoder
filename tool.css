@@ -95,6 +95,17 @@
 .av1-runner-warn p { margin: 0; color: var(--muted); }
 .av1-runner-warn code { color: var(--warning); font-size: 0.72rem; }
 
+.av1-runner-update {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 8px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.av1-runner-update[data-status='ready'] { color: var(--success); }
+.av1-runner-update[data-status='error'] { color: var(--warning); }
+
 /* -------------------------------------------------------- runner offline */
 
 .av1-offline-row {

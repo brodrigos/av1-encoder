@@ -11,8 +11,9 @@
 # Saída: dist/Codificador_AV1-<versão>-x86_64.AppImage
 #
 # Requer no ambiente de build: bash, curl, tar, xz, zstd, sha256sum (~110 MB de download).
-# As versões podem ser trocadas por variável de ambiente (NODE_VERSION, FFMPEG_URL,
-# AB_AV1_VERSION, APPIMAGETOOL_URL); os downloads ficam em cache em dist/cache.
+# Tudo é fixado por versão — nada de "latest" nem "continuous". Para subir de
+# versão troque os valores abaixo (ou passe por variável de ambiente). Os
+# downloads ficam em cache em dist/cache.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,10 +26,17 @@ WORK="$DIST/work"
 APPDIR="$WORK/AppDir"
 
 NODE_VERSION="${NODE_VERSION:-v22.24.0}"
-FFMPEG_URL="${FFMPEG_URL:-https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz}"
+# ffmpeg n8.1.4 do FFmpeg-Builds (BtbN): build GPL fixo, não o canal "latest".
+FFMPEG_BUILD="${FFMPEG_BUILD:-ffmpeg-n8.1.4-43-gfc652537fd-linux64-gpl-8.1}"
+FFMPEG_URL="${FFMPEG_URL:-https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/$FFMPEG_BUILD.tar.xz}"
 AB_AV1_VERSION="${AB_AV1_VERSION:-v0.11.5}"
 AB_AV1_URL="${AB_AV1_URL:-https://github.com/alexheretic/ab-av1/releases/download/$AB_AV1_VERSION/ab-av1-$AB_AV1_VERSION-x86_64-unknown-linux-musl.tar.zst}"
-APPIMAGETOOL_URL="${APPIMAGETOOL_URL:-https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage}"
+# appimagetool 1.9.1 (não "continuous") e runtime do AppImage 20251108: o
+# runtime vai embutido no AppImage final via --runtime-file.
+APPIMAGETOOL_VERSION="${APPIMAGETOOL_VERSION:-1.9.1}"
+APPIMAGETOOL_URL="${APPIMAGETOOL_URL:-https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage}"
+RUNTIME_VERSION="${RUNTIME_VERSION:-20251108}"
+RUNTIME_URL="${RUNTIME_URL:-https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-x86_64}"
 OUT="$DIST/Codificador_AV1-${VERSION}-x86_64.AppImage"
 
 for tool in curl tar xz zstd sha256sum; do
@@ -59,9 +67,12 @@ FFMPEG_TAR="$CACHE/$(basename "$FFMPEG_URL")"
 fetch "$FFMPEG_URL" "$FFMPEG_TAR"
 AB_TAR="$CACHE/$(basename "$AB_AV1_URL")"
 fetch "$AB_AV1_URL" "$AB_TAR"
-TOOL="$CACHE/appimagetool-x86_64.AppImage"
+TOOL="$CACHE/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
 fetch "$APPIMAGETOOL_URL" "$TOOL"
 chmod +x "$TOOL"
+RUNTIME_BIN="$CACHE/runtime-$RUNTIME_VERSION-x86_64"
+fetch "$RUNTIME_URL" "$RUNTIME_BIN"
+chmod +x "$RUNTIME_BIN"
 
 echo "== 2/5 extraindo =="
 rm -rf "$WORK/x"
@@ -93,7 +104,7 @@ install -m 755 "$WORK/x/ffmpeg/bin/ffprobe" "$APPDIR/usr/bin/ffprobe"
 install -m 755 "$AB_BIN" "$APPDIR/usr/bin/ab-av1"
 
 APP="$APPDIR/usr/lib/av1-encoder"
-for f in standalone.html standalone.js tool.js tool.css shell.css lib/av1-core.js runner/server.mjs runner/worker.mjs cli/av1-batch.mjs; do
+for f in standalone.html standalone.js tool.js tool.css shell.css lib/av1-core.js runner/server.mjs runner/worker.mjs runner/updater.mjs cli/av1-batch.mjs; do
   install -m 644 "$ROOT/$f" "$APP/$f"
 done
 
@@ -113,7 +124,7 @@ echo "== 5/5 gerando o AppImage =="
 rm -f "$OUT"
 # APPIMAGE_EXTRACT_AND_RUN evita depender de FUSE na máquina que monta.
 ARCH=x86_64 VERSION="$VERSION" APPIMAGE_EXTRACT_AND_RUN=1 \
-  "$TOOL" --no-appstream "$APPDIR" "$OUT"
+  "$TOOL" --no-appstream --runtime-file "$RUNTIME_BIN" "$APPDIR" "$OUT"
 chmod 755 "$OUT"
 echo ""
 echo "pronto: $OUT ($(du -h "$OUT" | cut -f1))"
