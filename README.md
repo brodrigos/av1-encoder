@@ -80,8 +80,10 @@ cada 6 horas). Se houver versão mais nova, baixa o AppImage em segundo plano,
 confere o SHA256 publicado pelo GitHub e substitui o arquivo em uso; o cartão
 do serviço mostra o andamento e avisa quando a troca terminar. Feche e abra o
 serviço de novo para usar a versão nova — nada é reiniciado no meio de um
-encode. `AV1_NO_UPDATE=1` desliga. Rodando do código não há atualização
-automática: não existe arquivo para trocar.
+encode. O botão **Verificar atualização** no cartão do serviço força a consulta
+na hora e mostra o resultado, inclusive "Você está na última versão".
+`AV1_NO_UPDATE=1` desliga. Rodando do código não há atualização automática:
+não existe arquivo para trocar.
 
 ### A partir do código
 
@@ -92,6 +94,12 @@ cd av1-encoder
 # inicia o serviço local (ou: iniciar-av1-encoder.cmd no Windows)
 node runner/server.mjs
 ```
+
+No Windows, o `iniciar-av1-encoder.cmd` cria uma vez o atalho `Codificador AV1.lnk`
+na pasta do projeto, com o ícone `packaging/windows/av1-encoder.ico` — use-o para
+abrir pelo Explorer ou fixar na barra de tarefas. A aba do navegador mostra o
+mesmo ícone (`icon.svg` / `favicon.ico`) nos dois sistemas, e o AppImage usa
+`packaging/appimage/av1-encoder.png`.
 
 O runner abre a página em `http://127.0.0.1:8901`. Ele precisa estar rodando
 para o painel funcionar: é quem serve a interface e executa o ab-av1. Offline,
@@ -205,6 +213,7 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | Rota | O que faz |
 |---|---|
 | `GET /api/status` | versões de ab-av1/ffmpeg/ffprobe, CPU, modo fake, estado da atualização automática |
+| `POST /api/update/check` | força a checagem de atualização agora e devolve o estado (`update`) |
 | `GET /api/browse?path=` | navegação de pastas (unidades, subpastas) |
 | `POST /api/scan` | varredura recursiva de vídeos |
 | `POST /api/probe` | metadados via ffprobe (até 200 por chamada) |
@@ -252,13 +261,15 @@ av1-encoder/
 ├── standalone.js           # shell mínimo da página
 ├── tool.js / tool.css      # painel
 ├── shell.css               # tokens/componentes base
-├── iniciar-av1-encoder.cmd # launcher Windows
+├── icon.svg / favicon.ico / icon.png  # ícone do app (aba do navegador)
+├── iniciar-av1-encoder.cmd # launcher Windows (cria atalho com ícone)
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
 ├── runner/updater.mjs      # atualização automática do AppImage
 ├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
 ├── cli/av1-batch.mjs       # linha de comando
-├── packaging/              # AppImage: AppRun, .desktop, ícone e build-appimage.sh
+├── packaging/              # AppImage: AppRun, .desktop, ícone e build-appimage.sh;
+│                           # windows/av1-encoder.ico (ícone do atalho no Windows)
 ├── fixtures/               # saídas reais do ab-av1 usadas nos testes
 ├── tests/                  # núcleo, runner, interface, codificação
 └── .github/workflows/ci.yml

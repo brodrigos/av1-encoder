@@ -104,7 +104,7 @@ install -m 755 "$WORK/x/ffmpeg/bin/ffprobe" "$APPDIR/usr/bin/ffprobe"
 install -m 755 "$AB_BIN" "$APPDIR/usr/bin/ab-av1"
 
 APP="$APPDIR/usr/lib/av1-encoder"
-for f in standalone.html standalone.js tool.js tool.css shell.css lib/av1-core.js runner/server.mjs runner/worker.mjs runner/updater.mjs cli/av1-batch.mjs; do
+for f in standalone.html standalone.js tool.js tool.css shell.css favicon.ico icon.svg icon.png lib/av1-core.js runner/server.mjs runner/worker.mjs runner/updater.mjs cli/av1-batch.mjs; do
   install -m 644 "$ROOT/$f" "$APP/$f"
 done
 

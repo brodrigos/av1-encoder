@@ -98,8 +98,8 @@ export function createUpdater({
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  async function check() {
-    if (stopped || !active || inFlight || state.status === 'ready') return snapshot();
+  async function check({ waitDownload = true } = {}) {
+    if (stopped || !active || inFlight || state.status === 'downloading' || state.status === 'ready') return snapshot();
     inFlight = true;
     state.status = 'checking';
     state.error = null;
@@ -117,7 +117,16 @@ export function createUpdater({
         state.latest = String(release.tag_name).replace(/^v/i, '');
         state.releaseUrl = release.html_url || null;
         state.available = true;
-        await download(release);
+        const job = download(release);
+        if (waitDownload) {
+          await job;
+        } else {
+          // O download segue em segundo plano: o estado vira "ready" ou "error" no fim.
+          job.catch((err) => {
+            state.status = 'error';
+            state.error = err?.message || String(err);
+          });
+        }
       } else {
         state.latest = null;
         state.available = false;
@@ -190,9 +199,22 @@ export function createUpdater({
     }
   }
 
+  /**
+   * Checagem forçada (botão "Verificar atualização"): consulta o GitHub agora e
+   * devolve o resultado assim que ele é conhecido — "última versão", erro, ou
+   * o começo do download (que continua em segundo plano).
+   */
+  async function checkNow() {
+    for (let waited = 0; inFlight && waited < 100; waited++) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
+    }
+    return check({ waitDownload: false });
+  }
+
   return {
     state: snapshot,
     check,
+    checkNow,
     start() { if (active && !stopped) schedule(firstCheckDelayMs); },
     stop() { stopped = true; clearTimeout(timer); timer = null; },
   };

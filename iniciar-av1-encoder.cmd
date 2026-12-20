@@ -21,6 +21,12 @@ if "%AB_AV1_PATH%"=="" (
     )
 )
 
+rem Cria uma vez o atalho "Codificador AV1.lnk" com o icone do app, para abrir ou
+rem fixar na barra de tarefas pelo Explorer (o .cmd em si nao aceita icone).
+if not exist "%~dp0Codificador AV1.lnk" if exist "%~dp0packaging\windows\av1-encoder.ico" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$d = '%~dp0'; $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Codificador AV1.lnk')); $s.TargetPath = Join-Path $d 'iniciar-av1-encoder.cmd'; $s.WorkingDirectory = $d; $s.IconLocation = Join-Path $d 'packaging\windows\av1-encoder.ico'; $s.Description = 'Codificador AV1'; $s.Save()" >nul 2>&1
+)
+
 echo [INFO] Iniciando o servico local do Codificador AV1...
 node runner\server.mjs %*
 endlocal

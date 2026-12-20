@@ -365,6 +365,15 @@ await test('servidor HTTP: status, estático, varredura, job, CSV e origem', asy
     eq(tool.status, 200);
     ok(tool.body.includes("id: 'av1-encoder'"));
 
+    // Ícone do app servido pela própria página (aba do navegador, Linux e Windows).
+    ok(page.body.includes('href="favicon.ico"'), 'página sem link para o favicon');
+    const ico = await rawRequest(port, '/favicon.ico');
+    eq(ico.status, 200);
+    eq(ico.headers['content-type'], 'image/x-icon');
+    const svg = await rawRequest(port, '/icon.svg');
+    eq(svg.status, 200);
+    eq(svg.headers['content-type'], 'image/svg+xml');
+
     // Traversal não escapa da raiz
     const traversal = await rawRequest(port, '/../package.json');
     ok([403, 404].includes(traversal.status), `traversal status ${traversal.status}`);

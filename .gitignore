@@ -28,5 +28,6 @@ Thumbs.db
 *.tmp
 *.part
 
-# Artefatos de build (AppImage)
+# Artefatos de build (AppImage) e atalho do Windows
 dist/
+*.lnk

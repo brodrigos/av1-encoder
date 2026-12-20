@@ -310,7 +310,8 @@ await test('cartão do serviço mostra o andamento e o estado da atualização a
     [{ enabled: true, status: 'downloading', latest: '1.2.0', progress: 42 }, ['Atualização 1.2.0 baixando… 42%']],
     [{ enabled: true, status: 'ready', latest: '1.2.0', progress: 100 }, ['Atualização 1.2.0 pronta', 'Feche e abra o serviço']],
     [{ enabled: true, status: 'error', available: true, latest: '1.2.0', error: 'HTTP 500' }, ['Atualização 1.2.0 disponível', 'HTTP 500']],
-    [{ enabled: true, status: 'up-to-date', latest: null, available: false }, []],
+    [{ enabled: true, status: 'up-to-date', current: '1.1.0', latest: null, available: false }, ['Você está na última versão (1.1.0)']],
+    [{ enabled: true, status: 'error', available: false, error: 'HTTP 500' }, ['Não foi possível verificar atualização', 'HTTP 500']],
     [{ enabled: false, status: 'disabled' }, []],
   ];
   for (const [update, expected] of cases) {
@@ -334,6 +335,48 @@ await test('cartão do serviço mostra o andamento e o estado da atualização a
         ok(node, `faltou a linha de atualização no estado ${update.status}`);
         for (const piece of expected) ok(node.textContent.includes(piece), `"${node.textContent}" deveria conter "${piece}"`);
       }
+    } finally {
+      harness.cleanup();
+    }
+  }
+});
+
+await test('botão "Verificar atualização" força a checagem e mostra o resultado na hora', async () => {
+  const scenarios = [
+    [{ enabled: true, status: 'up-to-date', current: '1.1.0', latest: null, available: false, progress: 0, error: null }, ['Você está na última versão (1.1.0)']],
+    [{ enabled: true, status: 'downloading', current: '1.1.0', latest: '1.2.0', available: true, progress: 0, error: null }, ['Atualização 1.2.0 baixando… 0%']],
+    [{ enabled: true, status: 'error', current: '1.1.0', latest: null, available: false, progress: 0, error: 'GitHub respondeu HTTP 500' }, ['Não foi possível verificar atualização', 'HTTP 500']],
+    [{ enabled: false, status: 'disabled', current: '1.1.0', latest: null, available: false, progress: 0, error: null }, ['disponível só no AppImage']],
+  ];
+  for (const [update, expected] of scenarios) {
+    let posted = 0;
+    const fetchImpl = async (url, init) => {
+      if (url.endsWith('/api/status')) {
+        return jsonResponse({
+          encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+          platform: 'linux', cpuCount: 4, fake: false,
+          update: { enabled: update.enabled, status: 'idle', current: '1.1.0' },
+        });
+      }
+      if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
+      if (url.endsWith('/api/update/check')) {
+        ok(init.method === 'POST', 'a checagem forçada precisa ser POST');
+        posted++;
+        return jsonResponse({ update });
+      }
+      return jsonResponse({});
+    };
+    const harness = createHarness({ fetchImpl });
+    try {
+      await sleep(60);
+      const button = harness.buttonByText('Verificar atualização');
+      ok(button, 'botão "Verificar atualização" não encontrado');
+      button.dispatchEvent(new harness.window.Event('click'));
+      await sleep(80);
+      eq(posted, 1, 'o botão precisa chamar /api/update/check');
+      const line = harness.body.querySelector('.av1-runner-update');
+      ok(line, `faltou a linha de atualização para ${update.status}`);
+      for (const piece of expected) ok(line.textContent.includes(piece), `"${line.textContent}" deveria conter "${piece}"`);
     } finally {
       harness.cleanup();
     }

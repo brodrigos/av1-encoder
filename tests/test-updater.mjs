@@ -229,6 +229,52 @@ await test('fora do AppImage ou com AV1_NO_UPDATE=1 fica desligado', async () =>
   eq((await desligado.check()).status, 'disabled');
 });
 
+await test('checkNow: já na última versão, força a consulta e responde na hora', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'av1-upd-'));
+  const github = await startGithub({ tag: 'v1.1.0' });
+  try {
+    const target = await fakeAppImage(dir);
+    const updater = createUpdater({ currentVersion: '1.1.0', targetFile: target, apiUrl: github.url });
+    const first = await updater.checkNow();
+    eq(first.status, 'up-to-date');
+    eq(first.current, '1.1.0');
+    eq(github.hits.latest, 1);
+    eq(github.hits.asset, 0);
+    // Uma segunda checagem forçada precisa consultar o GitHub de novo.
+    const second = await updater.checkNow();
+    eq(second.status, 'up-to-date');
+    eq(github.hits.latest, 2);
+    eq(github.hits.asset, 0);
+    updater.stop();
+  } finally {
+    github.server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+await test('checkNow: versão nova devolve "downloading" na hora e troca o arquivo em segundo plano', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'av1-upd-'));
+  const github = await startGithub({ tag: 'v1.2.0' });
+  try {
+    const target = await fakeAppImage(dir);
+    const updater = createUpdater({ currentVersion: '1.1.0', targetFile: target, apiUrl: github.url });
+    const state = await updater.checkNow();
+    eq(state.status, 'downloading');
+    eq(state.latest, '1.2.0');
+    eq(state.available, true);
+    // O download segue em segundo plano até o arquivo ser substituído.
+    for (let i = 0; i < 100 && updater.state().status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 20));
+    eq(updater.state().status, 'ready');
+    eq(updater.state().progress, 100);
+    ok(Buffer.from(await readFile(target)).equals(NEW_BYTES), 'o AppImage não foi trocado');
+    eq(await readdir(dir), ['Codificador_AV1-x86_64.AppImage']);
+    updater.stop();
+  } finally {
+    github.server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 /* ==================================================================== */
 
 console.log(`\n${passed} teste(s) do atualizador passaram, ${failures.length} falharam.`);

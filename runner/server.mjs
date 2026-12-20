@@ -509,6 +509,11 @@ const server = createServer(async (req, res) => {
     }
 
     /* ------------------------------------------------------- utilidades */
+    if (path === '/api/update/check' && req.method === 'POST') {
+      // Força a consulta ao release agora; o download (se houver) segue em segundo plano.
+      return sendJson(res, 200, { update: await updater.checkNow() });
+    }
+
     if (path === '/api/reveal' && req.method === 'POST') {
       const body = await readJson(req);
       const target = body.path;

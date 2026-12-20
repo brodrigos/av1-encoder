@@ -119,6 +119,7 @@
     state.job = null;
     state.logEntries = [];
     state.lastLogSeq = 0;
+    state.updateExplicit = false;
 
     clearInterval(state.jobTimer);
     state.jobTimer = null;
@@ -254,6 +255,11 @@
         type: 'button',
         onclick: () => checkRunner(),
       }, [el('span', { text: 'Verificar' })]),
+      el('button', {
+        class: 'btn btn-ghost btn-sm',
+        type: 'button',
+        onclick: (event) => checkUpdateNow(event.currentTarget),
+      }, [el('span', { text: 'Verificar atualização' })]),
     );
 
     if (!abOk) {
@@ -264,20 +270,50 @@
       ]));
     }
 
-    const update = env.update;
-    const updateText = describeUpdate(update);
-    if (updateText) {
-      card.append(el('p', { class: 'av1-runner-update', 'data-status': update.status, text: updateText }));
-    }
+    renderUpdateLine(card, env.update, { explicit: state.updateExplicit });
   }
 
-  /** Texto do cartão para o estado do atualizador do AppImage (vazio = nada a dizer). */
-  function describeUpdate(update) {
-    if (!update || !update.enabled) return '';
+  /** Texto do cartão para o estado do atualizador (vazio = nada a dizer). */
+  function describeUpdate(update, { explicit = false } = {}) {
+    if (!update) return '';
+    if (!update.enabled) {
+      return explicit ? 'Atualização automática disponível só no AppImage (rodando do código não há arquivo para trocar).' : '';
+    }
+    if (update.status === 'checking') return 'Procurando versão nova…';
     if (update.status === 'downloading') return `Atualização ${update.latest} baixando… ${Math.round(update.progress || 0)}%`;
     if (update.status === 'ready') return `Atualização ${update.latest} pronta. Feche e abra o serviço de novo para usá-la.`;
-    if (update.status === 'error' && update.available) return `Atualização ${update.latest} disponível, mas não deu para baixar: ${update.error}`;
+    if (update.status === 'up-to-date') return `Você está na última versão (${update.current || '?'}).`;
+    if (update.status === 'error') {
+      return update.available
+        ? `Atualização ${update.latest} disponível, mas não deu para baixar: ${update.error}`
+        : `Não foi possível verificar atualização: ${update.error}`;
+    }
     return '';
+  }
+
+  /** Redesenha só a linha de atualização do cartão do serviço. */
+  function renderUpdateLine(card, update, options = {}) {
+    const old = card.querySelector('.av1-runner-update');
+    if (old) old.remove();
+    const text = describeUpdate(update, options);
+    if (!text) return;
+    card.append(el('p', { class: 'av1-runner-update', 'data-status': update.status, text }));
+  }
+
+  /** Botão "Verificar atualização": força a consulta e mostra o resultado na hora. */
+  async function checkUpdateNow(button) {
+    state.updateExplicit = true;
+    if (button) button.disabled = true;
+    const card = state.ui.statusCard;
+    renderUpdateLine(card, { enabled: true, status: 'checking' }, { explicit: true });
+    try {
+      const { update } = await api('/api/update/check', { method: 'POST', body: '{}' });
+      renderUpdateLine(card, update, { explicit: true });
+    } catch (err) {
+      renderUpdateLine(card, { enabled: true, status: 'error', available: false, error: err.message }, { explicit: true });
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   function renderRunnerOffline(error) {
