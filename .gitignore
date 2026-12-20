@@ -27,3 +27,6 @@ Thumbs.db
 # Temporários
 *.tmp
 *.part
+
+# Artefatos de build (AppImage)
+dist/

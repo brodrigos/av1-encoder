@@ -1,0 +1,17 @@
+#!/bin/sh
+# AppRun — Codificador AV1 (AppImage)
+#
+# O AppImage é somente leitura depois de montado, então fila, histórico e logs
+# vão para o diretório de dados do usuário. Node, ffmpeg, ffprobe e ab-av1 vêm
+# de dentro do AppImage: nada disso precisa existir no sistema.
+set -e
+HERE="$(dirname "$(readlink -f "$0")")"
+
+export PATH="$HERE/usr/bin:$PATH"
+export AB_AV1_PATH="${AB_AV1_PATH:-$HERE/usr/bin/ab-av1}"
+export FFMPEG_PATH="${FFMPEG_PATH:-$HERE/usr/bin/ffmpeg}"
+export FFPROBE_PATH="${FFPROBE_PATH:-$HERE/usr/bin/ffprobe}"
+export AV1_DATA_DIR="${AV1_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/av1-encoder}"
+mkdir -p "$AV1_DATA_DIR"
+
+exec "$HERE/usr/bin/node" "$HERE/usr/lib/av1-encoder/runner/server.mjs" "$@"

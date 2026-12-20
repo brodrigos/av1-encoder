@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Codificador AV1
+Comment=Converte vídeos em AV1 com CRF escolhido por VMAF
+Exec=av1-encoder
+Icon=av1-encoder
+Terminal=true
+Categories=AudioVideo;Video;Utility;
+StartupNotify=false

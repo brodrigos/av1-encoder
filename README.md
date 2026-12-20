@@ -10,6 +10,7 @@ Projeto independente, sem dependências npm. Duas interfaces:
 | Interface | Como | Depende de |
 |---|---|---|
 | **App** | `iniciar-av1-encoder.cmd` → `http://127.0.0.1:8901` | Node.js, ab-av1, ffmpeg |
+| **AppImage (Linux)** | `Codificador_AV1-<versão>-x86_64.AppImage` | nada — node, ab-av1 e ffmpeg vão dentro |
 | **CLI** | `node cli/av1-batch.mjs <pastas...>` | Node.js, ab-av1, ffmpeg |
 
 O núcleo (`lib/av1-core.js`) é o mesmo nos dois: validação de opções, montagem
@@ -49,6 +50,28 @@ runner 127.0.0.1:8901  ──spawn──▶  ab-av1  ──spawn──▶  ffmpe
 | Windows, Linux ou macOS | pausa e cancelamento tratam as diferenças de plataforma |
 
 ## Instalar
+
+### AppImage (Linux x86_64)
+
+Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
+[releases](https://github.com/brodrigos/av1-encoder/releases), dê permissão de
+execução e rode:
+
+```bash
+chmod +x Codificador_AV1-1.0.0-x86_64.AppImage
+./Codificador_AV1-1.0.0-x86_64.AppImage              # abre o painel no navegador
+./Codificador_AV1-1.0.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+```
+
+O AppImage traz **Node.js 22, ffmpeg/ffprobe (com libsvtav1, libaom e libvmaf)
+e ab-av1 0.11.5** — não é preciso instalar nada para codificar. O runtime é
+estático, então não precisa de `libfuse2` (o FUSE do kernel basta); se o sistema
+não tiver FUSE (container), use `--appimage-extract-and-run`. Feito para Linux
+x86_64 com glibc (EndeavourOS, Arch, Ubuntu). A fila e o histórico ficam em
+`~/.local/share/av1-encoder` (respeita `XDG_DATA_HOME`), nunca dentro do
+AppImage, que é somente leitura. Para gerar o seu: `packaging/build-appimage.sh`.
+
+### A partir do código
 
 ```bash
 git clone https://github.com/brodrigos/av1-encoder av1-encoder
@@ -204,7 +227,7 @@ cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
 
 O `test-runner` usa o encoder fake: percorre o mesmo caminho de código
 (spawn substituído, eventos, reducer, persistência, relatório) sem mídia nem
-GPU e sem tocar no seu acervo. A CI roda núcleo, runner e codificação.
+GPU e sem tocar no seu acervo. A CI roda núcleo, runner, codificação e painel.
 
 ## Estrutura
 
@@ -219,6 +242,7 @@ av1-encoder/
 ├── runner/worker.mjs       # fila, ab-av1, persistência
 ├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
 ├── cli/av1-batch.mjs       # linha de comando
+├── packaging/              # AppImage: AppRun, .desktop, ícone e build-appimage.sh
 ├── fixtures/               # saídas reais do ab-av1 usadas nos testes
 ├── tests/                  # núcleo, runner, interface, codificação
 └── .github/workflows/ci.yml
