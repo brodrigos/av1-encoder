@@ -14,4 +14,10 @@ export FFPROBE_PATH="${FFPROBE_PATH:-$HERE/usr/bin/ffprobe}"
 export AV1_DATA_DIR="${AV1_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/av1-encoder}"
 mkdir -p "$AV1_DATA_DIR"
 
+# Sem terminal (ex.: aberto pelo menu do sistema) a saída do serviço iria para
+# o nada; guarda no log ao lado dos dados.
+if [ ! -t 1 ]; then
+  exec >>"$AV1_DATA_DIR/servico.log" 2>&1
+fi
+
 exec "$HERE/usr/bin/node" "$HERE/usr/lib/av1-encoder/runner/server.mjs" "$@"

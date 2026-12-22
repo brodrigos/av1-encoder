@@ -58,10 +58,26 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.1.0-x86_64.AppImage
-./Codificador_AV1-1.1.0-x86_64.AppImage              # abre o painel no navegador
-./Codificador_AV1-1.1.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.3.0-x86_64.AppImage
+./Codificador_AV1-1.3.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.3.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
+
+#### Janela do app, sem terminal
+
+O painel abre numa **janela de app** (`--app`) do Chrome, Chromium, Edge ou
+Brave — sem abas e sem barra de endereço, com perfil próprio em
+`~/.local/share/av1-encoder/app-window`, que não se mistura com o navegador do
+dia a dia. Sem nenhum deles instalado, cai no navegador padrão (`xdg-open`),
+como antes. `AV1_BROWSER=/caminho/do/navegador` força qual usar.
+
+O atalho `.desktop` do AppImage não abre terminal (`Terminal=false`): iniciado
+pelo menu do sistema, o serviço roda em segundo plano e a saída vai para
+`~/.local/share/av1-encoder/servico.log`. Para encerrar, use o botão
+**Encerrar serviço** no cartão do serviço (`POST /api/shutdown`): o runner
+interrompe o encode em andamento — o job fica como interrompido e dá para
+retomar — e sai. Se o painel já estiver fechado: `Ctrl+C` no terminal (quando
+houver) ou `pkill -f 'av1-encoder/runner/server.mjs'`.
 
 O AppImage traz **Node.js 22, ffmpeg/ffprobe (com libsvtav1, libaom e libvmaf)
 e ab-av1 0.11.5** — não é preciso instalar nada para codificar. O runtime é
@@ -98,11 +114,12 @@ node runner/server.mjs
 No Windows, o `iniciar-av1-encoder.cmd` cria uma vez o atalho `Codificador AV1.lnk`
 na pasta do projeto, com o ícone `packaging/windows/av1-encoder.ico` — use-o para
 abrir pelo Explorer ou fixar na barra de tarefas. A aba do navegador mostra o
-mesmo ícone (`icon.svg` / `favicon.ico`) nos dois sistemas, e o AppImage usa
-`packaging/appimage/av1-encoder.png`.
+mesmo ícone (`icon.svg` / `favicon.ico`) nos dois sistemas, e o AppImage usa o
+mesmo `icon.png` da raiz.
 
-O runner abre a página em `http://127.0.0.1:8901`. Ele precisa estar rodando
-para o painel funcionar: é quem serve a interface e executa o ab-av1. Offline,
+O runner abre a página em `http://127.0.0.1:8901` — numa janela de app do
+Chromium quando há um instalado, senão no navegador padrão. Ele precisa estar
+rodando para o painel funcionar: é quem serve a interface e executa o ab-av1. Offline,
 o painel mostra o comando para iniciar o serviço em vez de um erro seco.
 
 ![Serviço local offline](docs/offline.webp)
@@ -261,14 +278,15 @@ av1-encoder/
 ├── standalone.js           # shell mínimo da página
 ├── tool.js / tool.css      # painel
 ├── shell.css               # tokens/componentes base
-├── icon.svg / favicon.ico / icon.png  # ícone do app (aba do navegador)
+├── icon.svg / favicon.ico / icon.png  # ícone do app (aba, AppImage e desktop)
 ├── iniciar-av1-encoder.cmd # launcher Windows (cria atalho com ícone)
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
 ├── runner/updater.mjs      # atualização automática do AppImage
+├── runner/open-panel.mjs   # abre o painel (janela --app do Chromium ou navegador padrão)
 ├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
 ├── cli/av1-batch.mjs       # linha de comando
-├── packaging/              # AppImage: AppRun, .desktop, ícone e build-appimage.sh;
+├── packaging/              # AppImage: AppRun, .desktop e build-appimage.sh;
 │                           # windows/av1-encoder.ico (ícone do atalho no Windows)
 ├── fixtures/               # saídas reais do ab-av1 usadas nos testes
 ├── tests/                  # núcleo, runner, interface, codificação
@@ -279,6 +297,10 @@ av1-encoder/
 
 **"Serviço local offline"** — inicie `node runner/server.mjs` (ou o `.cmd`). Se
 trocou a porta com `--port`, abra a página nessa porta.
+
+**O painel abriu numa aba do navegador, não numa janela própria** — não há
+Chrome, Chromium, Edge nem Brave instalado. Instale um deles ou aponte
+`AV1_BROWSER` para o caminho do executável.
 
 **"ab-av1 não encontrado"** — `cargo install ab-av1`; se já existe fora do PATH,
 defina `AB_AV1_PATH` **antes** de iniciar o runner.

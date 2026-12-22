@@ -120,6 +120,7 @@
     state.logEntries = [];
     state.lastLogSeq = 0;
     state.updateExplicit = false;
+    state.active = false;
 
     clearInterval(state.jobTimer);
     state.jobTimer = null;
@@ -215,6 +216,7 @@
       state.statusTimer = null;
       console.warn('[AV1] serviço local indisponível:', err.message);
       state.online = false;
+      state.active = false;
       state.ui.main.hidden = true;
       state.ctx.setFooter(null);
       renderRunnerOffline(err);
@@ -232,6 +234,7 @@
     const card = state.ui.statusCard;
     card.dataset.state = 'online';
     card.textContent = '';
+    state.active = Boolean(env.active);
 
     const encode = env.encoder || {};
     const ffmpeg = env.ffmpeg || {};
@@ -260,6 +263,11 @@
         type: 'button',
         onclick: (event) => checkUpdateNow(event.currentTarget),
       }, [el('span', { text: 'Verificar atualização' })]),
+      el('button', {
+        class: 'btn btn-ghost btn-sm',
+        type: 'button',
+        onclick: (event) => shutdownService(event.currentTarget),
+      }, [el('span', { text: 'Encerrar serviço' })]),
     );
 
     if (!abOk) {
@@ -316,7 +324,34 @@
     }
   }
 
-  function renderRunnerOffline(error) {
+  /** Botão "Encerrar serviço": pede ao runner que desligue (sem terminal não há Ctrl+C). */
+  async function shutdownService(button) {
+    if (state.active) {
+      const proceed = window.confirm(
+        'Há um encode em andamento. Encerrar o serviço interrompe o arquivo atual; '
+        + 'ao abrir de novo, use Retomar para continuar. Encerrar mesmo assim?',
+      );
+      if (!proceed) return;
+    }
+    if (button) button.disabled = true;
+    try {
+      await api('/api/shutdown', { method: 'POST', body: '{}' });
+    } catch (err) {
+      if (button) button.disabled = false;
+      state.ctx.toast(`Falha ao encerrar: ${err.message}`, 'error');
+      return;
+    }
+    clearTimeout(state.statusTimer);
+    state.statusTimer = null;
+    state.online = false;
+    state.active = false;
+    state.ui.main.hidden = true;
+    state.ctx.setFooter(null);
+    renderRunnerOffline(null, { stopped: true });
+    updateFooter();
+  }
+
+  function renderRunnerOffline(error, { stopped = false } = {}) {
     const card = state.ui.statusCard;
     card.dataset.state = 'offline';
     card.textContent = '';
@@ -326,8 +361,11 @@
     card.append(
       el('span', { class: 'av1-dot' }),
       el('div', { class: 'av1-runner-text' }, [
-        el('strong', { text: 'Serviço local offline' }),
-        el('span', { text: 'O serviço não respondeu.', title: error?.message || '' }),
+        el('strong', { text: stopped ? 'Serviço encerrado' : 'Serviço local offline' }),
+        el('span', {
+          text: stopped ? 'Encerrado por você. Para usar o painel de novo, inicie o serviço.' : 'O serviço não respondeu.',
+          title: error?.message || '',
+        }),
       ]),
       el('div', { class: 'av1-offline-row' }, [
         el('code', { text: command }),

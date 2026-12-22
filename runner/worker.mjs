@@ -417,8 +417,11 @@ export function createJobManager({
    * mesmo tempo brigam pelos mesmos núcleos e o dobro de tempo — pior que
    * serial. O trabalho continua aceitando novos jobs na fila.
    */
+  // Serviço sendo encerrado: não começa jobs novos.
+  let shuttingDown = false;
+
   function pump() {
-    if (activeJobId) return;
+    if (activeJobId || shuttingDown) return;
     const next = [...jobs.values()]
       .filter((job) => job.status === 'queued')
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
@@ -450,13 +453,7 @@ export function createJobManager({
         const row = job.rows[i];
         if (row.status !== 'pending') continue;
 
-        if (runtime.cancel) break;
-        if (runtime.pause) {
-          job.status = 'paused';
-          pushLog(job, { type: 'paused', level: 'WARN', text: 'Pausado. O arquivo atual (se havia) terminou.' });
-          await settleJob(job, runtime);
-          return;
-        }
+        if (runtime.cancel || runtime.pause || runtime.shutdown) break;
 
         job.currentIndex = i;
         await runRow(job, row, runtime);
@@ -474,8 +471,19 @@ export function createJobManager({
         }
         job.status = 'cancelled';
         pushLog(job, { type: 'cancelled', level: 'WARN', text: 'Trabalho cancelado.' });
-      } else if (pending) {
+      } else if (runtime.pause || runtime.shutdown || pending) {
+        // Encerrar o serviço salva como "pausado"; ao abrir de novo vira
+        // "interrompido" (ver loadJobs). Nada é marcado como cancelado.
         job.status = 'paused';
+        if (runtime.pause || runtime.shutdown) {
+          pushLog(job, {
+            type: runtime.shutdown ? 'service-shutdown' : 'paused',
+            level: 'WARN',
+            text: runtime.shutdown
+              ? 'Serviço encerrado durante o encode. Abra o serviço de novo e clique em Retomar.'
+              : 'Pausado. O arquivo atual (se havia) terminou.',
+          });
+        }
       } else {
         job.status = 'done';
         const stats = C.aggregate(job.rows);
@@ -553,9 +561,15 @@ export function createJobManager({
     row.endedAt = endedAt;
 
     if (result.killedByUser) {
-      C.finishFile(row, { exitCode: 1, mode, cancelled: true, at: endedAt });
-      row.error = 'Interrompido pelo usuário.';
-      pushLog(job, { type: 'file-cancelled', level: 'WARN', text: `⏹ ${row.name}: interrompido pelo usuário.` });
+      if (runtime.shutdown) {
+        // Encerramento do serviço: "interrompido" dá para retomar; cancelar não.
+        C.finishFile(row, { exitCode: 1, mode, interrupted: true, at: endedAt });
+        pushLog(job, { type: 'file-interrupted', level: 'WARN', text: `⏸ ${row.name}: interrompido pelo encerramento do serviço.` });
+      } else {
+        C.finishFile(row, { exitCode: 1, mode, cancelled: true, at: endedAt });
+        row.error = 'Interrompido pelo usuário.';
+        pushLog(job, { type: 'file-cancelled', level: 'WARN', text: `⏹ ${row.name}: interrompido pelo usuário.` });
+      }
       return;
     }
     if (result.interrupted) {
@@ -643,6 +657,11 @@ export function createJobManager({
 
   async function runProcess(job, row, runtime, { mode, args }) {
     return new Promise((resolvePromise) => {
+      // Serviço já encerrando antes de o processo nascer: nem gasta o encode.
+      if (runtime.shutdown) {
+        resolvePromise({ code: null, error: null, killedByUser: true });
+        return;
+      }
       let child;
       try {
         child = spawn(encoderPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -945,6 +964,31 @@ export function createJobManager({
       .map((job) => summary(job));
   }
 
+  /**
+   * Encerra o serviço de forma limpa: não começa jobs novos, interrompe o
+   * encode em andamento e espera o laço salvar o estado. O job não vira
+   * "cancelado": ao abrir de novo aparece como "interrompido" e Retomar
+   * devolve os arquivos pendentes para a fila.
+   */
+  async function shutdown() {
+    shuttingDown = true;
+    const waits = [];
+    for (const runtime of runtimes.values()) {
+      if (!runtime.looping) continue;
+      runtime.shutdown = true;
+      if (runtime.stopCurrent) runtime.stopCurrent();
+      waits.push(new Promise((resolveWait) => {
+        const started = Date.now();
+        const check = () => {
+          if (!runtime.looping || Date.now() - started > 3000) resolveWait();
+          else setTimeout(check, 20);
+        };
+        check();
+      }));
+    }
+    await Promise.all(waits);
+  }
+
   /** Retoma o que ficou "running" após um crash, mas só se o usuário pedir. */
   function hasActive() {
     return Boolean(activeJobId) || [...jobs.values()].some((job) => job.status === 'running' || job.status === 'queued');
@@ -964,6 +1008,7 @@ export function createJobManager({
     retryFailed,
     remove,
     encoderVersion,
+    shutdown,
     hasActive,
     serializeJob: (job) => serialize(job),
     _jobs: jobs,

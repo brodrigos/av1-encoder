@@ -383,6 +383,64 @@ await test('botão "Verificar atualização" força a checagem e mostra o result
   }
 });
 
+await test('botão "Encerrar serviço" chama POST /api/shutdown e mostra o serviço encerrado', async () => {
+  let posted = 0;
+  let asked = 0;
+  let active = false;
+  let allowConfirm = true;
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/api/status')) {
+      return jsonResponse({
+        encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+        platform: 'linux', cpuCount: 4, fake: false, active,
+        update: { enabled: true, status: 'up-to-date', current: '1.3.0', latest: null, available: false, progress: 0, error: null },
+      });
+    }
+    if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
+    if (url.endsWith('/api/shutdown')) {
+      ok(init.method === 'POST', 'encerrar precisa ser POST');
+      posted++;
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({});
+  };
+
+  // Sem encode em andamento: encerra direto, sem perguntar.
+  const harness = createHarness({ fetchImpl });
+  try {
+    harness.window.confirm = () => { asked++; return allowConfirm; };
+    await sleep(60);
+    const button = harness.buttonByText('Encerrar serviço');
+    ok(button, 'botão "Encerrar serviço" não encontrado');
+    button.dispatchEvent(new harness.window.Event('click'));
+    await sleep(80);
+    eq(posted, 1, 'o botão precisa chamar /api/shutdown');
+    eq(asked, 0, 'sem encode ativo não deve perguntar nada');
+    const card = harness.body.querySelector('.av1-runner-card');
+    eq(card.dataset.state, 'offline');
+    ok(card.textContent.includes('Serviço encerrado'), `cartão deveria dizer que encerrou: ${card.textContent}`);
+    ok(card.textContent.includes('node runner/server.mjs'), 'deve mostrar como iniciar de novo');
+    ok(harness.body.querySelector('.av1-main').hidden, 'o formulário deve ficar escondido com o serviço encerrado');
+  } finally {
+    harness.cleanup();
+  }
+
+  // Com encode em andamento: pergunta antes; "não" mantém o serviço ligado.
+  posted = 0; asked = 0; active = true; allowConfirm = false;
+  const busy = createHarness({ fetchImpl });
+  try {
+    busy.window.confirm = () => { asked++; return allowConfirm; };
+    await sleep(60);
+    busy.buttonByText('Encerrar serviço').dispatchEvent(new busy.window.Event('click'));
+    await sleep(80);
+    eq(asked, 1, 'com encode ativo precisa perguntar antes de encerrar');
+    eq(posted, 0, 'recusar a confirmação não pode chamar /api/shutdown');
+    eq(busy.body.querySelector('.av1-runner-card').dataset.state, 'online');
+  } finally {
+    busy.cleanup();
+  }
+});
+
 /* ==================================================================== */
 
 console.log(`\n${passed} teste(s) de interface passaram, ${failures.length} falharam.`);

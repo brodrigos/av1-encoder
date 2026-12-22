@@ -19,6 +19,7 @@ import { request as httpRequest } from 'node:http';
 const require = createRequire(import.meta.url);
 const C = require('../lib/av1-core.js');
 const { createJobManager } = await import('../runner/worker.mjs');
+const { panelLaunch } = await import('../runner/open-panel.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
 let passed = 0;
@@ -431,6 +432,141 @@ await test('servidor HTTP: status, estático, varredura, job, CSV e origem', asy
     await sleep(300);
     await cleanup(dataDir, work);
   }
+});
+
+await test('POST /api/shutdown encerra o serviço; job em andamento fica interrompido e retomável', async () => {
+  const port = freePort();
+  const port2 = freePort();
+  const dataDir = await makeWorkdir();
+  const work = await makeWorkdir();
+  const names = Array.from({ length: 8 }, (_, i) => `Fila ${i}.mp4`);
+  await makeVideos(work, names);
+
+  const startServer = async (portNumber) => {
+    const proc = spawn(process.execPath, [join(ROOT, 'runner', 'server.mjs'), '--port', String(portNumber), '--fake', '--no-open'], {
+      env: { ...process.env, AV1_DATA_DIR: dataDir, AV1_ENCODER_FAKE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stdout.on('data', () => {});
+    proc.stderr.on('data', () => {});
+    await waitFor(async () => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${portNumber}/api/status`);
+        return response.ok ? response.json() : null;
+      } catch {
+        return null;
+      }
+    }, { timeoutMs: 15000, message: 'servidor não subiu' });
+    return proc;
+  };
+  const killChild = (proc) => {
+    try {
+      if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/t', '/f'], { stdio: 'ignore' });
+      else proc.kill('SIGKILL');
+    } catch { /* já morreu */ }
+  };
+  const exitOf = (proc, ms) => new Promise((resolveExit) => {
+    if (proc.exitCode !== null) return resolveExit(proc.exitCode);
+    proc.once('exit', (code) => resolveExit(code));
+    const timer = setTimeout(() => resolveExit('timeout'), ms);
+    timer.unref?.();
+  });
+
+  let first = await startServer(port);
+  let second = null;
+  try {
+    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+    eq(status.active, false);
+
+    // Cria um job e espera o encode começar.
+    const created = await (await fetch(`http://127.0.0.1:${port}/api/jobs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: names.map((n) => join(work, n)), outputDir: join(work, 'out'), options: { mode: 'encode' } }),
+    })).json();
+    const id = created.job?.id;
+    ok(id, 'job sem id');
+    await waitFor(async () => {
+      const payload = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`)).json();
+      return payload.job.status === 'running' ? payload.job : null;
+    }, { timeoutMs: 10000, message: 'job não começou' });
+
+    // Encerra como o botão faz: o POST responde e o processo sai sozinho.
+    const response = await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    eq(response.status, 200);
+    eq((await response.json()).ok, true);
+    eq(await exitOf(first, 10000), 0, 'o runner deveria sair com código 0');
+    first = null;
+    let refused = false;
+    try { await fetch(`http://127.0.0.1:${port}/api/status`); } catch { refused = true; }
+    ok(refused, 'a porta deveria estar fechada depois de encerrar');
+
+    // Ao abrir de novo o job aparece como interrompido (não cancelado) e Retomar funciona.
+    second = await startServer(port2);
+    const reopened = await (await fetch(`http://127.0.0.1:${port2}/api/jobs/${id}`)).json();
+    eq(reopened.job.status, 'interrupted');
+    ok(reopened.job.rows.some((row) => ['pending', 'interrupted'].includes(row.status)), 'deveria haver arquivos para retomar');
+    await fetch(`http://127.0.0.1:${port2}/api/jobs/${id}/resume`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const finished = await waitFor(async () => {
+      const payload = await (await fetch(`http://127.0.0.1:${port2}/api/jobs/${id}`)).json();
+      return terminal(payload.job) ? payload.job : null;
+    }, { timeoutMs: 20000, message: 'job não terminou depois de retomar' });
+    eq(finished.status, 'done');
+    eq(finished.stats.done, names.length);
+  } finally {
+    if (first) killChild(first);
+    if (second) killChild(second);
+    await sleep(300);
+    await cleanup(dataDir, work);
+  }
+});
+
+await test('abrir o painel: janela de app do Chromium, com queda para o navegador padrão', async () => {
+  const url = 'http://127.0.0.1:8901';
+  const linuxEnv = { PATH: '/usr/bin:/bin', AV1_DATA_DIR: '/dados' };
+
+  // Chromium no PATH: vira --app com perfil separado, sem abas.
+  const chrome = panelLaunch(url, { platform: 'linux', env: linuxEnv, exists: (p) => p === '/usr/bin/chromium' });
+  eq(chrome.appWindow, true);
+  eq(chrome.cmd, '/usr/bin/chromium');
+  ok(chrome.args.includes(`--app=${url}`), 'sem --app');
+  ok(chrome.args.includes('--user-data-dir=/dados/app-window'), 'sem perfil separado');
+  ok(chrome.args.includes('--class=av1-encoder'), 'sem --class no Linux');
+
+  // Com mais de um instalado, o Chrome estável vence.
+  const preferred = panelLaunch(url, {
+    platform: 'linux', env: linuxEnv, exists: (p) => ['/usr/bin/chromium', '/usr/bin/google-chrome-stable'].includes(p),
+  });
+  eq(preferred.cmd, '/usr/bin/google-chrome-stable');
+
+  // Sem Chrome/Chromium/Edge/Brave: navegador padrão do sistema, em aba.
+  const fallback = panelLaunch(url, { platform: 'linux', env: linuxEnv, exists: () => false });
+  eq([fallback.appWindow, fallback.cmd, fallback.args], [false, 'xdg-open', [url]]);
+
+  // AV1_BROWSER força o navegador (nome no PATH ou caminho); se não existe, cai no padrão.
+  const custom = panelLaunch(url, {
+    platform: 'linux', env: { ...linuxEnv, AV1_BROWSER: 'brave-browser' }, exists: (p) => p === '/usr/bin/brave-browser',
+  });
+  eq([custom.appWindow, custom.cmd], [true, '/usr/bin/brave-browser']);
+  const missing = panelLaunch(url, { platform: 'linux', env: { ...linuxEnv, AV1_BROWSER: '/nao/existe' }, exists: () => false });
+  eq([missing.appWindow, missing.cmd], [false, 'xdg-open']);
+
+  // Windows: procura no LOCALAPPDATA/Program Files; --app sem --class; sem navegador usa start.
+  const edgePath = join('C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+  const win = panelLaunch(url, {
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local', PROGRAMFILES: 'C:\\Program Files', 'PROGRAMFILES(X86)': 'C:\\Program Files (x86)' },
+    exists: (p) => p === edgePath,
+  });
+  eq([win.appWindow, win.cmd], [true, edgePath]);
+  ok(win.args.includes(`--app=${url}`), 'Windows sem --app');
+  ok(win.args.includes(`--user-data-dir=${join('C:\\Users\\u\\AppData\\Local', 'av1-encoder', 'app-window')}`), 'perfil no LOCALAPPDATA');
+  ok(!win.args.includes('--class=av1-encoder'), 'Windows não usa --class');
+  const winFallback = panelLaunch(url, { platform: 'win32', env: {}, exists: () => false });
+  eq([winFallback.cmd, winFallback.args], ['cmd', ['/c', 'start', '', url]]);
 });
 
 /* ==================================================================== */

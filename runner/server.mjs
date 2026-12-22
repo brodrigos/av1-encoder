@@ -7,8 +7,11 @@
  * 127.0.0.1.
  *
  * Uso:
- *   node runner/server.mjs                # porta 8901, abre o navegador
+ *   node runner/server.mjs                # porta 8901, abre o painel
  *   node runner/server.mjs --no-open      # sem abrir
+ *
+ * O painel abre numa janela de app (`--app`) do Chrome/Chromium/Edge/Brave
+ * quando há um instalado; senão, no navegador padrão. Ver open-panel.mjs.
  *   node runner/server.mjs --port 8902    # outra porta
  *   node runner/server.mjs --fake         # encoder de mentira (testes)
  *
@@ -23,6 +26,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createJobManager, runCommand } from './worker.mjs';
 import { createUpdater } from './updater.mjs';
+import { panelLaunch } from './open-panel.mjs';
 
 const require = createRequire(import.meta.url);
 const C = require('../lib/av1-core.js');
@@ -58,6 +62,28 @@ const manager = createJobManager({
 
 // Só age quando roda dentro do AppImage (APPIMAGE definido pelo runtime).
 const updater = createUpdater({ currentVersion: C.VERSION });
+
+let stopping = false;
+
+/**
+ * Desliga o serviço: o botão "Encerrar serviço" (POST /api/shutdown), Ctrl+C
+ * (SIGINT) e SIGTERM passam por aqui. Interrompe o encode em andamento — o job
+ * fica salvo como interrompido e pode ser retomado — fecha o HTTP e sai.
+ */
+async function shutdown(reason) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`\n  Encerrando (${reason})…`);
+  // Rede de segurança: socket preso ou job que não para não seguram o processo.
+  setTimeout(() => process.exit(0), 5000).unref();
+  updater.stop();
+  try {
+    await manager.shutdown();
+  } catch (err) {
+    console.error(`  Falha ao interromper os jobs: ${err.message}`);
+  }
+  server.close(() => process.exit(0));
+}
 
 /* ------------------------------------------------------------------ HTTP */
 
@@ -514,6 +540,14 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { update: await updater.checkNow() });
     }
 
+    if (path === '/api/shutdown' && req.method === 'POST') {
+      // Botão "Encerrar serviço": sem terminal não há Ctrl+C. Responde antes
+      // de desligar para o painel receber a confirmação.
+      sendJson(res, 200, { ok: true });
+      res.on('finish', () => { shutdown('painel'); });
+      return;
+    }
+
     if (path === '/api/reveal' && req.method === 'POST') {
       const body = await readJson(req);
       const target = body.path;
@@ -562,14 +596,14 @@ manager.init().then(() => {
     console.log(`  → ${url}  (interface standalone)`);
     console.log(`  → ab-av1: ${manager.paths.encoderPath}${FAKE ? '  [MODO FAKE]' : ''}`);
     console.log('');
-    console.log('  Ctrl+C para encerrar.');
+    console.log('  Ctrl+C ou o botão "Encerrar serviço" no painel para encerrar.');
     console.log('');
 
     if (!NO_OPEN) {
-      const cmd = platform() === 'win32' ? 'cmd' : platform() === 'darwin' ? 'open' : 'xdg-open';
-      const cmdArgs = platform() === 'win32' ? ['/c', 'start', '', url] : [url];
+      const launch = panelLaunch(url);
+      console.log(`  → abrindo o painel em: ${launch.appWindow ? 'janela do app' : 'navegador padrão'} (${launch.cmd})`);
       try {
-        spawn(cmd, cmdArgs, { detached: true, stdio: 'ignore' }).unref();
+        spawn(launch.cmd, launch.args, { detached: true, stdio: 'ignore' }).unref();
       } catch {
         /* abrir manualmente */
       }
@@ -585,3 +619,11 @@ server.on('error', (err) => {
   }
   process.exitCode = 1;
 });
+
+// Ctrl+C / SIGTERM: mesmo caminho do botão "Encerrar serviço".
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (stopping) process.exit(0); // segundo Ctrl+C força
+    shutdown(signal);
+  });
+}

@@ -94,9 +94,9 @@ mkdir -p "$APPDIR/usr/bin" \
 
 install -m 755 "$ROOT/packaging/appimage/AppRun" "$APPDIR/AppRun"
 install -m 644 "$ROOT/packaging/appimage/av1-encoder.desktop" "$APPDIR/av1-encoder.desktop"
-install -m 644 "$ROOT/packaging/appimage/av1-encoder.png" "$APPDIR/av1-encoder.png"
+install -m 644 "$ROOT/icon.png" "$APPDIR/av1-encoder.png"
 install -m 644 "$ROOT/packaging/appimage/av1-encoder.desktop" "$APPDIR/usr/share/applications/av1-encoder.desktop"
-install -m 644 "$ROOT/packaging/appimage/av1-encoder.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/av1-encoder.png"
+install -m 644 "$ROOT/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/av1-encoder.png"
 
 install -m 755 "$WORK/x/node/bin/node" "$APPDIR/usr/bin/node"
 install -m 755 "$WORK/x/ffmpeg/bin/ffmpeg" "$APPDIR/usr/bin/ffmpeg"
@@ -104,7 +104,7 @@ install -m 755 "$WORK/x/ffmpeg/bin/ffprobe" "$APPDIR/usr/bin/ffprobe"
 install -m 755 "$AB_BIN" "$APPDIR/usr/bin/ab-av1"
 
 APP="$APPDIR/usr/lib/av1-encoder"
-for f in standalone.html standalone.js tool.js tool.css shell.css favicon.ico icon.svg icon.png lib/av1-core.js runner/server.mjs runner/worker.mjs runner/updater.mjs cli/av1-batch.mjs; do
+for f in standalone.html standalone.js tool.js tool.css shell.css favicon.ico icon.svg icon.png lib/av1-core.js runner/server.mjs runner/worker.mjs runner/updater.mjs runner/open-panel.mjs cli/av1-batch.mjs; do
   install -m 644 "$ROOT/$f" "$APP/$f"
 done
 
