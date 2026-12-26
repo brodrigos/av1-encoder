@@ -122,6 +122,8 @@ test('sanitizeOptions aplica padrões', () => {
   eq(options.container, 'mkv');
   eq(options.outputSuffix, '_av1');
   eq(options.audio, 'copy');
+  eq(options.preserveMetadata, true);
+  eq(C.sanitizeOptions({ preserveMetadata: false }).options.preserveMetadata, false);
   eq(warnings.length, 0);
 });
 
@@ -242,6 +244,76 @@ test('buildArgs: cache desligado e verbosidade', () => {
   const args = C.buildArgs({ mode: 'encode', input: 'a.mkv', output: 'b.mkv', options });
   ok(args.includes('--cache') && args.includes('false'));
   eq(args.filter((a) => a === '-v').length, 2);
+});
+
+/* ==================================================================== */
+/* Metadados do original                                                */
+/* ==================================================================== */
+
+test('metadataPlan copia tags, faixas e capítulos do original (MKV)', () => {
+  const sourceProbe = {
+    format: {
+      tags: {
+        major_brand: 'qt  ',
+        minor_version: '512',
+        compatible_brands: 'qt  ',
+        creation_time: '2021-03-04T05:06:07Z',
+        'com.apple.quicktime.creationdate': '2021-03-04T07:06:07+0100',
+        'com.apple.quicktime.model': 'iPhone 12',
+        title: 'Meu clipe',
+        encoder: 'Lavf58.76.100',
+      },
+    },
+    streams: [
+      { codec_type: 'video', tags: { creation_time: '2021-03-04T05:06:07Z', handler_name: 'Core Media Video', vendor_id: 'appl', encoder: 'H.264', DURATION: '00:00:02.000000000' } },
+      { codec_type: 'audio', tags: { handler_name: 'Core Media Audio', DURATION: '00:00:02.000000000', BPS: '128000' } },
+    ],
+    chapters: [{}, {}],
+  };
+  const targetProbe = { streams: [{ index: 0, codec_type: 'video' }, { index: 1, codec_type: 'audio' }] };
+  const plan = C.metadataPlan(sourceProbe, targetProbe, { container: '.mkv' });
+  ok(plan, 'deveria planejar');
+  eq(plan.tags, 4);
+  eq(plan.chapters, 2);
+  eq(plan.streamTagCount, 4);
+  eq(plan.globalTags.encoder, undefined);
+  eq(plan.globalTags.creation_time, '2021-03-04T05:06:07Z');
+  eq(plan.removedTags.slice().sort(), ['compatible_brands', 'encoder', 'major_brand', 'minor_version']);
+  eq(plan.args.slice(0, 4), ['-map_metadata', '1', '-map_chapters', '1']);
+  ok(plan.args.includes('major_brand=') && plan.args.includes('encoder='));
+  ok(plan.args.includes('-metadata:s:0') && plan.args.includes('handler_name=Core Media Video'));
+  ok(plan.args.includes('handler_name=Core Media Audio'));
+  ok(!plan.args.some((a) => /^(DURATION|BPS|ENCODER)=/.test(a)), 'estatísticas e encoder antigo não entram');
+  ok(!plan.args.includes('-movflags'), 'MKV não leva movflags');
+});
+
+test('metadataPlan: MP4/MOV usa use_metadata_tags e casa faixas por tipo e ordinal', () => {
+  const sourceProbe = {
+    format: { tags: { creation_time: '2020-01-02T03:04:05Z', 'com.apple.quicktime.make': 'Apple' } },
+    streams: [
+      { codec_type: 'audio', tags: { handler_name: 'Core Media Audio' } },
+      { codec_type: 'video', tags: { handler_name: 'Core Media Video', ENCODER: 'libx264' } },
+    ],
+  };
+  // Resultado fora de ordem (legenda, vídeo) e sem áudio: áudio 0 não tem par; vídeo 0 → índice 1.
+  const targetProbe = { streams: [{ index: 0, codec_type: 'subtitle' }, { index: 1, codec_type: 'video' }] };
+  const plan = C.metadataPlan(sourceProbe, targetProbe, { container: '.MP4' });
+  ok(plan.args.includes('-movflags') && plan.args.includes('+use_metadata_tags'));
+  ok(plan.args.includes('-metadata:s:1') && plan.args.includes('handler_name=Core Media Video'));
+  ok(!plan.args.includes('-metadata:s:0'), 'faixa sem par no original não recebe tags');
+  ok(!plan.args.some((a) => a === 'ENCODER=libx264'));
+  eq(plan.streamTagCount, 1);
+});
+
+test('metadataPlan sem nada para copiar devolve null; describeMetadata resume', () => {
+  const bare = {
+    format: { tags: { ENCODER: 'Lavf61', MAJOR_BRAND: 'isom' } },
+    streams: [{ codec_type: 'video', tags: { ENCODER: 'libsvtav1', DURATION: '00:00:01', NUMBER_OF_FRAMES: '30', _STATISTICS_WRITING_APP: 'mkvmerge' } }],
+  };
+  eq(C.metadataPlan(bare, { streams: [{ index: 0, codec_type: 'video' }] }, { container: '.mkv' }), null);
+  eq(C.metadataPlan({}, { streams: [] }), null);
+  eq(C.describeMetadata({ tags: 4, streamTags: 4, chapters: 2, timestamps: true }), '4 tag(s), 4 tag(s) de faixa, 2 capítulo(s), datas do arquivo');
+  eq(C.describeMetadata({}), '');
 });
 
 /* ==================================================================== */

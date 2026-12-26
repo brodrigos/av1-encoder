@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.3.0-x86_64.AppImage
-./Codificador_AV1-1.3.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.3.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.4.0-x86_64.AppImage
+./Codificador_AV1-1.4.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.4.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -139,6 +139,7 @@ encode. Cada item abaixo tem código e teste neste repositório.
 | Caminhos digitados à mão | Navegador de pastas com unidades, pastas e caminho editável |
 | Só a pasta inteira, sem saber o que tem dentro | Varredura recursiva com `ffprobe` (duração, resolução, codec, áudio) antes de gastar CPU |
 | Pular existente por `exists()` | Só considera pronto arquivo **> 0 byte**; resto interrompido volta para a fila |
+| Saída sem a data de criação (o MKV/MP4 ficava com a data de hoje) | Tags do original (data de criação, GPS, iPhone…), capítulos e datas do arquivo aplicados à saída sem reencodar |
 | Organizar por CRF podia sobrescrever nome existente | Movimentação com sufixo `_1`, `_2` quando já existe |
 | Um erro derrubava o lote | Falha registrada por arquivo, com "Reprocessar falhas" |
 | Relatório CSV só com o que o regex pegava | CSV/JSON com entrada, saída, economia real, VMAF, CRF, tempo e erro; exportação pela interface |
@@ -153,7 +154,14 @@ encode. Cada item abaixo tem código e teste neste repositório.
    entrega o VMAF mínimo dentro do tamanho máximo.
 4. **Codificar** — `ab-av1 auto-encode` repete a busca (ou usa o cache de
    amostras) e gera o arquivo no contêiner escolhido.
-5. **Medir** — VMAF, CRF, tamanho final, economia e tempo por arquivo.
+5. **Preservar metadados** — com `ffmpeg -c copy` (sem reencodar), aplica à
+   saída as tags do original (data de criação, GPS, modelo do iPhone, título…),
+   as tags das faixas e os capítulos, e copia as datas do arquivo. Em MP4/MOV
+   usa `use_metadata_tags` para manter `com.apple.quicktime.*`; no Windows
+   também ajusta a data de criação do arquivo. Se o original não tiver nada, o
+   passo é pulado; se o remux falhar, o arquivo codificado é mantido e o log
+   avisa.
+6. **Medir** — VMAF, CRF, tamanho final, economia e tempo por arquivo.
 
 ![Fila e resultado](docs/fila.webp)
 
@@ -200,6 +208,7 @@ saída vazia = ao lado do original. O nome gerado nunca sobrescreve o original;
 | Áudio | copiar | `libopus`, `aac` ou descartar (`--video-only`) |
 | Pular existentes | ligado | evita reprocessar; ignora saída de 0 byte |
 | Sobrescrever | desligado | apaga a saída antes de codificar |
+| Preservar metadados | ligado | copia do original tags (data de criação, GPS, iPhone…), capítulos e datas do arquivo |
 | Organizar por CRF | desligado | move para `CRF_xx/` ao terminar |
 | Cache de amostras | ligado | reaproveita amostras entre execuções |
 
@@ -224,6 +233,7 @@ node cli/av1-batch.mjs "D:\Videos" -o out --encoder av1_nvenc --preset fast
 
 `--help` lista todas as opções. O CLI usa o mesmo planejamento, a mesma leitura
 de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processos.
+`--no-metadata` desliga a cópia de metadados e datas do original.
 
 ## API do runner
 
@@ -258,8 +268,9 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 ## Testes
 
 ```bash
-node tests/test-core.mjs        # 38 asserções: parsing real, opções, fila, CSV
+node tests/test-core.mjs        # núcleo: parsing real, opções, fila, CSV, metadados
 node tests/test-runner.mjs      # fila, pausa/cancelamento, persistência e HTTP
+node tests/test-metadata.mjs    # metadados: tags, capítulos e datas (ffmpeg real; pula sem ele)
 node tests/test-updater.mjs     # atualizador: versão, SHA256 e troca do AppImage
 node tests/check-encoding.mjs   # UTF-8 válido em todos os arquivos
 cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
@@ -267,8 +278,9 @@ cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
 
 O `test-runner` usa o encoder fake: percorre o mesmo caminho de código
 (spawn substituído, eventos, reducer, persistência, relatório) sem mídia nem
-GPU e sem tocar no seu acervo. A CI roda núcleo, runner, atualizador,
-codificação e painel.
+GPU e sem tocar no seu acervo. O `test-metadata` usa ffmpeg/ffprobe de
+verdade quando existem (os testes de integração são pulados sem eles). A CI
+roda núcleo, runner, atualizador, codificação e painel.
 
 ## Estrutura
 
@@ -282,6 +294,7 @@ av1-encoder/
 ├── iniciar-av1-encoder.cmd # launcher Windows (cria atalho com ícone)
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
+├── runner/metadata.mjs     # tags, capítulos e datas do original → saída
 ├── runner/updater.mjs      # atualização automática do AppImage
 ├── runner/open-panel.mjs   # abre o painel (janela --app do Chromium ou navegador padrão)
 ├── runner/server.mjs       # HTTP + estático + varredura + ffprobe
@@ -314,6 +327,14 @@ horas. Preset 8 é o equilíbrio; 10–12 para testes rápidos.
 
 **Job "interrompido"** — o serviço foi encerrado no meio. Abra o job e clique
 em Retomar; os arquivos pendentes voltam para a fila.
+
+**A data de criação do AV1 ficou a de hoje** — confira se "Preservar metadados"
+está ligado (padrão). A data dentro do contêiner (`creation_time`) e a data de
+modificação do arquivo são copiadas do original; no Windows a data de criação
+também. O original precisa ter a data no contêiner — se não tiver, nada é
+inventado, mas as datas do arquivo ainda são copiadas. No Linux não há como
+definir a data de criação do sistema de arquivos; a data dentro do vídeo e a
+de modificação continuam sendo as do original.
 
 ## Segurança
 

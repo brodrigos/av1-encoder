@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { platform } from 'node:os';
+import { preserveMetadata } from '../runner/metadata.mjs';
 
 const require = createRequire(import.meta.url);
 const C = require('../lib/av1-core.js');
@@ -70,6 +71,7 @@ function parseArgs(argv) {
       case '--video-only': args.options.videoOnly = true; break;
       case '--overwrite': args.options.overwrite = true; break;
       case '--organize-by-crf': args.options.organizeByCrf = true; break;
+      case '--no-metadata': args.options.preserveMetadata = false; break;
       case '--thorough': args.options.thorough = true; break;
       case '--no-cache': args.options.cache = false; break;
       case '--no-skip-existing': args.options.skipExisting = false; break;
@@ -106,6 +108,7 @@ Entrada/saída:
       --no-recursive            não entra em subpastas
       --no-skip-existing        reprocessa mesmo se a saída já existir
       --overwrite               apaga a saída antes de codificar
+      --no-metadata             não copia metadados/datas do original para a saída
       --organize-by-crf         move o resultado para CRF_xx/ (no modo analyze,
                                 move o ORIGINAL — cuidado)
 
@@ -280,6 +283,20 @@ async function runFile(bin, row, options, state) {
       resolvePromise({ code, error: errorLine });
     });
   });
+
+  // Metadados do original no arquivo gerado (tags, capítulos e datas).
+  if (result.code === 0 && mode !== 'analyze' && row.outputPath && options.preserveMetadata !== false) {
+    const metadata = await preserveMetadata({ source: row.path, target: row.outputPath });
+    if (!state.quiet) {
+      if (metadata.ok) {
+        const applied = C.describeMetadata(metadata);
+        process.stderr.write(`  🏷 metadados do original aplicados${applied ? ` (${applied})` : ''}\n`);
+      } else {
+        process.stderr.write(`  ⚠ metadados do original não aplicados: ${metadata.error}\n`);
+      }
+      if (metadata.warning) process.stderr.write(`  ⚠ ${metadata.warning}\n`);
+    }
+  }
 
   const outputBytes = result.code === 0 && mode !== 'analyze' ? statSize(row.outputPath) : null;
   C.finishFile(row, {

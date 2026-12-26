@@ -602,6 +602,11 @@
       help: 'Só conta arquivo com mais de 0 byte; resto interrompido volta para a fila.',
       checked: saved.skipExisting !== false,
     });
+    const preserveMetadata = makeSwitch({
+      title: 'Preservar metadados',
+      help: 'Copia do original a data de criação, tags (GPS, iPhone…), capítulos e datas do arquivo.',
+      checked: saved.preserveMetadata !== false,
+    });
     const overwrite = makeSwitch({
       title: 'Sobrescrever saída',
       help: 'Apaga o arquivo de saída antes de começar (dentro do nome gerado, nunca o original).',
@@ -659,7 +664,7 @@
         presetValue,
         presetHint,
       ]),
-      el('div', { class: 'switch-grid' }, [skipExisting.node, overwrite.node, organize.node, downmix.node, videoOnly.node]),
+      el('div', { class: 'switch-grid' }, [preserveMetadata.node, skipExisting.node, overwrite.node, organize.node, downmix.node, videoOnly.node]),
       advanced,
       previewBox,
     ]);
@@ -673,6 +678,7 @@
       minVmaf: minVmaf.input,
       maxEncoded: maxEncoded.input,
       suffix: suffix.input,
+      preserveMetadataInput: preserveMetadata.input,
       skipExistingInput: skipExisting.input,
       overwriteInput: overwrite.input,
       organizeInput: organize.input,
@@ -745,6 +751,7 @@
       downmix: ui.downmixInput.checked,
       videoOnly: ui.videoOnlyInput.checked,
       overwrite: ui.overwriteInput.checked,
+      preserveMetadata: ui.preserveMetadataInput.checked,
       skipExisting: ui.skipExistingInput.checked,
       recursive: ui.recursiveInput?.checked !== false,
     });

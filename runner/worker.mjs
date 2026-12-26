@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { preserveMetadata, resolveFfmpeg, resolveFfprobe } from './metadata.mjs';
 
 const require = createRequire(import.meta.url);
 const C = require('../lib/av1-core.js');
@@ -48,12 +49,6 @@ function resolveEncoder(explicit) {
     if (existsSync(candidate)) return candidate;
   }
   return name; // deixa o PATH resolver
-}
-
-function resolveFfprobe(explicit) {
-  if (explicit) return explicit;
-  if (process.env.FFPROBE_PATH) return process.env.FFPROBE_PATH;
-  return process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
 }
 
 /** Mata o processo e os filhos (ffmpeg é neto do ab-av1 no encode final). */
@@ -112,6 +107,7 @@ export function runCommand(bin, args, { timeoutMs = 15000, input = null } = {}) 
 export function createJobManager({
   dataDir = join(ROOT, '.data'),
   encoderPath = resolveEncoder(),
+  ffmpegPath = resolveFfmpeg(),
   ffprobePath = resolveFfprobe(),
   fake = process.env.AV1_ENCODER_FAKE === '1',
   onEvent = () => {},
@@ -578,6 +574,30 @@ export function createJobManager({
       return;
     }
 
+    // Metadados do original no arquivo gerado: tags (data de criação, GPS,
+    // iPhone…), capítulos e datas do arquivo. Em modo fake não há mídia real.
+    if (result.code === 0 && mode !== 'analyze' && output && job.options.preserveMetadata !== false && !fake) {
+      const metadata = await preserveMetadata({ source: row.path, target: output, ffmpegPath, ffprobePath });
+      if (metadata.ok) {
+        const applied = C.describeMetadata(metadata);
+        pushLog(job, {
+          type: 'metadata',
+          level: 'INFO',
+          text: `🏷 ${row.name}: metadados do original aplicados${applied ? ` (${applied})` : ''}.`,
+        });
+      } else {
+        pushLog(job, {
+          type: 'metadata-warning',
+          level: 'WARN',
+          text: `⚠ ${row.name}: metadados do original não aplicados (${metadata.error}) — o arquivo codificado foi mantido.`,
+        });
+      }
+      if (metadata.warning) {
+        pushLog(job, { type: 'metadata-warning', level: 'WARN', text: `⚠ ${row.name}: ${metadata.warning}` });
+      }
+      row.metadataApplied = Boolean(metadata.ok);
+    }
+
     let outputBytes = null;
     if (result.code === 0 && mode !== 'analyze' && output) {
       const info = safeStat(output);
@@ -995,7 +1015,7 @@ export function createJobManager({
   }
 
   return {
-    paths: { dataDir, jobsDir, encoderPath, ffprobePath },
+    paths: { dataDir, jobsDir, encoderPath, ffmpegPath, ffprobePath },
     init: loadJobs,
     create,
     list,

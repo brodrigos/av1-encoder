@@ -393,7 +393,7 @@ await test('botão "Encerrar serviço" chama POST /api/shutdown e mostra o servi
       return jsonResponse({
         encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
         platform: 'linux', cpuCount: 4, fake: false, active,
-        update: { enabled: true, status: 'up-to-date', current: '1.3.0', latest: null, available: false, progress: 0, error: null },
+        update: { enabled: true, status: 'up-to-date', current: '1.4.0', latest: null, available: false, progress: 0, error: null },
       });
     }
     if (url.endsWith('/api/jobs')) return jsonResponse({ jobs: [] });
