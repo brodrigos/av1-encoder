@@ -333,6 +333,7 @@ export function createImmichManager({
     updatedAt: nowIso(),
     runState: 'idle',
     activePhase: null,
+    phaseRun: null,
     server: null,
     assets: [],
   };
@@ -382,6 +383,7 @@ export function createImmichManager({
       updatedAt: session.updatedAt,
       runState: session.runState,
       activePhase: session.activePhase,
+      phaseRun: session.phaseRun ? { phase: session.phaseRun.phase, ids: [...session.phaseRun.ids] } : null,
       server: session.server,
       assets: session.assets,
     };
@@ -454,6 +456,10 @@ export function createImmichManager({
         session.updatedAt = raw.updatedAt || session.updatedAt;
         session.runState = ['idle', 'running', 'paused'].includes(raw.runState) ? raw.runState : 'idle';
         session.activePhase = ['analyze', 'convert', 'replace'].includes(raw.activePhase) ? raw.activePhase : null;
+        const pr = raw.phaseRun;
+        session.phaseRun = pr && ['analyze', 'convert', 'replace'].includes(pr.phase) && Array.isArray(pr.ids)
+          ? { phase: pr.phase, ids: pr.ids.map(String) }
+          : null;
         session.server = raw.server && typeof raw.server === 'object' ? raw.server : null;
         session.assets = Array.isArray(raw.assets) ? raw.assets : [];
       }
@@ -723,6 +729,46 @@ export function createImmichManager({
     return session.assets.filter((task) => isEligible(task, phase, options));
   }
 
+  // Status de cada tarefa que contam como "já passou" da fase.
+  const PHASE_DONE = {
+    analyze: (task) => ['analyzed', 'no-gain', 'skipped', 'converting', 'verified', 'replacing', 'replaced'].includes(task.status)
+      || (task.status === 'failed' && task.failedPhase !== 'analyze'),
+    convert: (task) => ['verified', 'replacing', 'replaced'].includes(task.status)
+      || (task.status === 'failed' && task.failedPhase === 'convert'),
+    replace: (task) => task.status === 'replaced'
+      || (task.status === 'failed' && task.failedPhase === 'replace'),
+  };
+
+  /**
+   * Progresso da etapa atual (ou da última etapa executada): usa a fila da
+   * fase (`session.phaseRun`), conta as tarefas concluídas e soma o andamento
+   * dos arquivos em execução. Devolve null quando nenhuma fase rodou ainda.
+   */
+  function phaseProgress() {
+    const pr = session.phaseRun;
+    const phase = pr?.phase || session.activePhase || null;
+    const ids = Array.isArray(pr?.ids) ? pr.ids : [];
+    if (!phase || !ids.length) return null;
+    const isDone = PHASE_DONE[phase];
+    let done = 0;
+    let partial = 0;
+    let active = 0;
+    for (const id of ids) {
+      const task = findTask(id);
+      if (!task) continue;
+      if (isDone(task)) { done++; continue; }
+      if (task.status === IN_PROGRESS[phase]) {
+        active++;
+        partial += Math.max(0, Math.min(100, Number(task.progress?.percent) || 0)) / 100;
+      }
+    }
+    const total = ids.length;
+    let percent = total ? Math.round(((done + partial) / total) * 100) : 0;
+    if (done < total) percent = Math.min(99, percent);
+    percent = Math.max(0, Math.min(100, percent));
+    return { phase, percent, done, total, active, finished: session.runState === 'idle' && done >= total };
+  }
+
   function overview({ logSince = 0 } = {}) {
     const p = pathsNow();
     const backupProblem = p.backupDir ? validateBackupDir(p.backupDir, p.workDir) : null;
@@ -730,6 +776,7 @@ export function createImmichManager({
       runState: session.runState,
       activePhase: session.activePhase,
       pauseRequested: Boolean(run.pauseRequested),
+      progress: phaseProgress(),
       active: [...run.active.entries()].map(([id, phase]) => ({ id, phase })),
       updatedAt: session.updatedAt,
       summary: C.immichSummary(session.assets),
@@ -862,6 +909,7 @@ export function createImmichManager({
     session.assets.sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR', {
       numeric: true, sensitivity: 'base',
     }));
+    if (added || reset) session.phaseRun = null;
     log('info', `Listagem do Immich: ${seen.size} vídeo(s); ${added} novo(s)${reset ? `, ${reset} redefinido(s) porque o arquivo mudou` : ''}${missing ? `, ${missing} não estão mais no servidor` : ''}.`);
     await saveSession(true);
     return { ...overview(), added, reset, missing, total: session.assets.length };
@@ -2136,6 +2184,12 @@ export function createImmichManager({
         409,
       );
     }
+    // Fila da fase (para o donut de progresso). Ao retomar uma fase pausada,
+    // mantém os ids já conhecidos para o total não encolher no meio.
+    const queueIds = queue.map((task) => task.id);
+    const resuming = session.runState === 'paused' && session.activePhase === phase && session.phaseRun?.phase === phase;
+    const prevIds = resuming && Array.isArray(session.phaseRun?.ids) ? session.phaseRun.ids : [];
+    session.phaseRun = { phase, ids: [...new Set([...prevIds, ...queueIds])] };
     run.abort = false;
     run.pauseRequested = false;
     run.phase = phase;
@@ -2209,6 +2263,7 @@ export function createImmichManager({
     run.active.clear();
     session.runState = 'idle';
     session.activePhase = null;
+    session.phaseRun = null;
     log('info', phase
       ? `Cancelado: fase ${PHASE_LABEL[phase]} interrompida${returned ? `; ${returned} arquivo(s) voltaram para a fila` : ''}.`
       : 'Nada em execução para cancelar.');

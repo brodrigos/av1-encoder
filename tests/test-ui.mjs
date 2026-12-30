@@ -499,6 +499,9 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     options: state.config.options,
     eligibility: { analyze: state.scanned && !state.noGain && state.runState === 'idle' ? 1 : 0, convert: 0, replace: 0 },
     failedByPhase: { analyze: 0, convert: 0, replace: 0 },
+    progress: state.activePhase
+      ? { phase: state.activePhase, percent: 42, done: 0, total: 1, active: 1, finished: false }
+      : null,
     log: [{ seq: 1, at: Date.now(), level: 'info', text: 'Listagem do Immich: 1 vídeo(s); 1 novo(s).' }],
     logSeq: 1,
   });
@@ -608,6 +611,11 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
     ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
 
+    // donut de progresso começa escondido (nenhuma fase rodou)
+    const donutBox = panel.querySelector('.av1-im-progress');
+    ok(donutBox && donutBox.hidden, 'donut de progresso deveria começar escondido');
+    ok(panel.querySelector('.av1-im-intro .av1-lede'), 'texto de apresentação deveria ficar ao lado do donut');
+
     // listar vídeos: salva config e chama /api/immich/scan
     harness.buttonByText('Listar vídeos do Immich').dispatchEvent(new harness.window.Event('click'));
     await sleep(150);
@@ -638,6 +646,12 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(startCall, 'não chamou /api/immich/start');
     eq(startCall.body, { phase: 'analyze', reanalyze: false });
     ok(/Análise em execução/.test(harness.footer.textContent), harness.footer.textContent);
+    ok(!donutBox.hidden, 'donut de progresso deveria aparecer com a etapa em execução');
+    eq(donutBox.dataset.phase, 'analyze');
+    eq(donutBox.querySelector('.av1-im-donut-pct').textContent, '42%');
+    ok(Number(donutBox.querySelector('.av1-im-donut-fill').getAttribute('stroke-dasharray').split(' ')[0]) > 40,
+      'arco do donut deveria acompanhar o percentual');
+    ok(donutBox.textContent.includes('Análise') && donutBox.textContent.includes('em execução'), donutBox.textContent);
     const pauseBtn = Array.from(harness.footer.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Pausar');
     ok(pauseBtn && !pauseBtn.disabled, 'botão Pausar deveria estar ativo');
     pauseBtn.dispatchEvent(new harness.window.Event('click'));
@@ -661,6 +675,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     cancelBtn.dispatchEvent(new harness.window.Event('click'));
     await sleep(100);
     ok(state.calls.some((c) => c.path === '/api/immich/cancel'), 'não chamou /api/immich/cancel');
+    ok(donutBox.hidden, 'donut deveria esconder depois de cancelar');
 
     // "Sem ganho": reanalisar só esses vídeos com um VMAF menor
     state.runState = 'idle';

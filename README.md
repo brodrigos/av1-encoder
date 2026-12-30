@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.6.0-x86_64.AppImage
-./Codificador_AV1-1.6.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.6.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.7.0-x86_64.AppImage
+./Codificador_AV1-1.7.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.7.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -255,7 +255,10 @@ redefine a análise de quem mudou no Immich (checksum ou tamanho).
 o alvo usado na análise do vídeo). O valor fica gravado em cada vídeo e é o
 que a conversão usa para conferir o VMAF; **Reanalisar todos** volta ao VMAF
 alvo das opções. Na listagem, o nome do arquivo é um link que abre o vídeo no
-Immich (`/photos/<id>`).
+Immich (`/photos/<id>`). Ao lado do texto de apresentação, um **donut** mostra
+em que porcentagem está a etapa em andamento (ou a última executada), com a
+contagem de vídeos concluídos; ele usa a fila da fase (salva na sessão) e soma
+o andamento dos arquivos em execução.
 
 ### Relatório
 

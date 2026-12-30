@@ -897,6 +897,40 @@ await test('retomada após desligar: init repara status em andamento e mantém a
   }
 });
 
+await test('progresso da etapa: fila da fase, concluídos e andamento por arquivo', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'av1-immich-progress-'));
+  try {
+    await mkdir(join(dataDir, 'immich'), { recursive: true });
+    const base = {
+      name: 'x.mp4', size: 100, checksum: sha1Base64(Buffer.from('x')), analyzedChecksum: sha1Base64(Buffer.from('x')),
+      durationMs: 1000, fileCreatedAt: '2021-07-14T08:09:10.000Z', fileModifiedAt: '2021-07-14T08:09:10.000Z',
+    };
+    const encoded = { bytes: 80, sha1Base64: 'x', path: null };
+    await writeFile(join(dataDir, 'immich', 'session.json'), JSON.stringify({
+      version: 1,
+      runState: 'running',
+      activePhase: 'convert',
+      phaseRun: { phase: 'convert', ids: ['p1', 'p2', 'p3', 'p4'] },
+      assets: [
+        { ...base, id: 'p1', status: 'verified', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'p2', status: 'verified', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'p3', status: 'converting', crf: 30, encoded: null, backup: null, replace: null },
+        { ...base, id: 'p4', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+      ],
+    }));
+    const manager = createImmichManager({ dataDir, encoderPath: AB_AV1, ffmpegPath: FFMPEG, ffprobePath: FFPROBE });
+    await manager.init();
+    const session = await manager.session();
+    eq(session.runState, 'paused');
+    // p3 estava convertendo e volta para a fila: 2 de 4 concluídos = 50%.
+    eq(session.progress, { phase: 'convert', percent: 50, done: 2, total: 4, active: 0, finished: false });
+    const cancelled = await manager.cancel();
+    eq(cancelled.progress, null, 'cancelar limpa o progresso da etapa');
+  } finally {
+    await cleanup(dataDir);
+  }
+});
+
 /* ==================================================================== */
 /* 4. Fluxo completo com mídia de verdade (ffmpeg + ab-av1)              */
 /* ==================================================================== */

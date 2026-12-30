@@ -20,6 +20,40 @@
   color: var(--muted);
 }
 
+.av1-im-intro { display: flex; align-items: center; gap: 24px; }
+.av1-im-intro .av1-lede { flex: 1 1 auto; }
+
+.av1-im-progress { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+
+.av1-im-donut { position: relative; width: 88px; height: 88px; flex: 0 0 auto; }
+.av1-im-donut-svg { display: block; width: 100%; height: 100%; }
+.av1-im-donut-track { fill: none; stroke: var(--border-strong); stroke-width: 4; }
+.av1-im-donut-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.5s ease;
+}
+.av1-im-progress[data-phase='convert'] .av1-im-donut-fill { stroke: var(--warning); }
+.av1-im-progress[data-phase='replace'] .av1-im-donut-fill { stroke: var(--success); }
+
+.av1-im-donut-pct {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.av1-im-progress-text { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
+.av1-im-progress-phase { font-size: 0.8rem; font-weight: 600; color: var(--text); }
+.av1-im-progress-detail { font-size: 0.7rem; color: var(--muted); }
+
 .av1-section {
   display: flex;
   flex-direction: column;
@@ -877,6 +911,7 @@
 /* -------------------------------------------------------------- responsivo */
 
 @media (max-width: 720px) {
+  .av1-im-intro { flex-wrap: wrap; gap: 14px; }
   .av1-col-name { max-width: 150px; }
   .av1-path-row { flex-wrap: wrap; }
   .av1-path-label { flex: 1 1 100%; }

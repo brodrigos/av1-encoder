@@ -65,6 +65,35 @@
         + 'Tudo roda no serviço local e pode ser retomado depois de desligar o PC.',
     });
 
+    /* --------------------------------------------- donut de progresso */
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const DONUT_R = 15.9155;
+    const DONUT_CIRC = 2 * Math.PI * DONUT_R;
+    const svgNode = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      return node;
+    };
+    const donutFill = svgNode('circle', {
+      class: 'av1-im-donut-fill', cx: '21', cy: '21', r: String(DONUT_R),
+      transform: 'rotate(-90 21 21)', 'stroke-dasharray': `0 ${DONUT_CIRC.toFixed(2)}`,
+    });
+    const donutSvg = svgNode('svg', { class: 'av1-im-donut-svg', viewBox: '0 0 42 42', 'aria-hidden': 'true' });
+    donutSvg.append(
+      svgNode('circle', { class: 'av1-im-donut-track', cx: '21', cy: '21', r: String(DONUT_R) }),
+      donutFill,
+    );
+    const donutPct = el('span', { class: 'av1-im-donut-pct', text: '0%' });
+    const donutWrap = el('div', { class: 'av1-im-donut', role: 'img', 'aria-label': 'Progresso da etapa' }, [donutSvg, donutPct]);
+    const donutPhase = el('strong', { class: 'av1-im-progress-phase', text: '' });
+    const donutDetail = el('span', { class: 'av1-im-progress-detail', text: '' });
+    const progressBox = el('div', { class: 'av1-im-progress', hidden: true }, [
+      donutWrap,
+      el('div', { class: 'av1-im-progress-text' }, [donutPhase, donutDetail]),
+    ]);
+    const introRow = el('div', { class: 'av1-im-intro' }, [intro, progressBox]);
+
     /* --------------------------------------------------------- conexão */
 
     const ui = {};
@@ -340,7 +369,7 @@
     const footer = el('div', { class: 'av1-footer av1-im-footer' }, [footerStatus, pauseBtn, resumeBtn, cancelBtn]);
 
     host.append(
-      intro, connectionSection, optionsSection, listSection, phasesSection, reportSection, tableSection, logSection,
+      introRow, connectionSection, optionsSection, listSection, phasesSection, reportSection, tableSection, logSection,
     );
     ctx.setFooter(footer);
 
@@ -630,9 +659,34 @@
       }
 
       renderSummary(session);
+      renderDonut(session);
       renderPhases(session);
       renderFooter(session);
       appendLogs(session.log || []);
+    }
+
+    /** Donut ao lado do texto de apresentação: % da etapa atual (ou da última). */
+    function renderDonut(session) {
+      const p = session.progress;
+      if (!p || !p.phase || !p.total) {
+        progressBox.hidden = true;
+        return;
+      }
+      progressBox.hidden = false;
+      progressBox.dataset.phase = p.phase;
+      const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+      const dash = ((pct / 100) * DONUT_CIRC).toFixed(2);
+      donutFill.setAttribute('stroke-dasharray', `${dash} ${DONUT_CIRC.toFixed(2)}`);
+      donutPct.textContent = `${pct}%`;
+      const label = PHASE_LABEL[p.phase] || p.phase;
+      donutPhase.textContent = label;
+      const stateText = session.runState === 'running'
+        ? 'em execução'
+        : session.runState === 'paused'
+          ? 'pausada'
+          : pct >= 100 ? 'concluída' : 'parada';
+      donutDetail.textContent = `${p.done} de ${p.total} vídeo(s) · ${stateText}`;
+      donutWrap.setAttribute('aria-label', `${label}: ${pct}% (${p.done} de ${p.total} vídeos)`);
     }
 
     /* ---------------------------------------------------------- render */
