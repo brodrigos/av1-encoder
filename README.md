@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.4.0-x86_64.AppImage
-./Codificador_AV1-1.4.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.4.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.5.0-x86_64.AppImage
+./Codificador_AV1-1.5.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.5.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -189,6 +189,76 @@ saída vazia = ao lado do original. O nome gerado nunca sobrescreve o original;
   seleção; uma nova varredura também limpa a visão do job anterior (o job
   continua no histórico).
 
+## Aba Immich (converter o acervo do servidor)
+
+A aba **Immich** do painel trabalha direto com o seu servidor Immich
+(`http://192.168.1.130:2283` por padrão): lista os vídeos, analisa, converte
+para AV1 **sem substituir no servidor** e, só numa terceira fase, substitui
+com **backup obrigatório** do original. Usa o mesmo serviço local, o mesmo
+ab-av1/ffmpeg e o mesmo núcleo, em três fases:
+
+1. **Análise** — baixa cada vídeo (conferindo o SHA-1 contra o checksum do
+   Immich), roda `ab-av1 crf-search` com o VMAF alvo (**padrão 97**, o
+   "sem perda" do pipeline; o conversor de pastas usa 95) e guarda CRF, VMAF e
+   tamanho previsto. Vídeos já em AV1 são pulados; previsão maior que o
+   original ou economia abaixo do mínimo (padrão 5%) viram "Sem ganho". O
+   original baixado é apagado ao fim da análise. **Nada é alterado no
+   Immich.**
+2. **Conversão** — baixa o original de novo, codifica no CRF escolhido (em
+   paralelo: 1–8 arquivos ao mesmo tempo), aplica os metadados e as datas do
+   original e só aceita o arquivo depois de conferir: codec AV1, resolução,
+   duração, mesmas faixas de áudio/legenda (hash SHA-256 igual ao original),
+   tags/capítulos/descrição preservados, data de modificação igual e
+   decodificação completa (`-xerror`). O VMAF é recalculado no **arquivo
+   inteiro** (não só nas amostras); se ficar abaixo do alvo − 0,5, o encode é
+   refeito com CRF − 2 (até 2 vezes). Se ainda assim não passar, a tarefa falha
+   e o Immich não é tocado. O resultado fica na pasta de trabalho (`encoded/`).
+   O contêiner segue a família do original (MP4/MOV → MP4, WebM → WebM, o resto
+   → MKV); legendas/faixas que o MP4 ou o WebM não aceitam mandam para MKV.
+3. **Substituição** — exige uma pasta de backup escolhida por você, **fora da
+   pasta de trabalho**. Para cada vídeo: confere o checksum do original no
+   Immich e o SHA-1 do convertido no disco; baixa o original para
+   `<backup>/<id>/<nome>` conferindo o SHA-1 (na transferência e de novo no
+   disco), grava um `backup.json` com as datas e só então envia o convertido.
+   - **Immich ≤ 2.x**: `PUT /api/assets/:id/original` — o mesmo item é
+     atualizado (o Immich guarda uma cópia do original na lixeira). Depois
+     confere o checksum no servidor; se divergir, tenta restaurar o backup.
+   - **Immich ≥ 3.x** (a API de substituir o original foi removida): envia o
+     convertido como item novo (com `x-immich-checksum`, idempotente), confere
+     o checksum, copia álbuns/favoritos/links/pilha (`/api/assets/copy`),
+     tags/descrição/nota (melhor esforço) e manda o item antigo para a
+     lixeira, conferindo `isTrashed`. **O antigo só libera espaço quando a
+     lixeira do Immich for esvaziada.**
+   O convertido sai da pasta de trabalho; o backup fica. Se qualquer
+   conferência falhar, o original não é tocado (e, no modo cópia, o antigo não
+   vai para a lixeira).
+
+### Retomar depois de desligar o PC
+
+Tudo é salvo em `.data/immich/session.json` a cada passo; `.data/immich/`
+também guarda `config.json` (URL, pastas e opções — a chave de API nunca volta
+pela interface) e o log da sessão. Se o serviço ou o PC cair no meio de um
+arquivo, ao abrir de novo ele volta para a fila (análise→pendente,
+conversão→analisada, substituição→verificada) e a fase fica **pausada**,
+esperando **Retomar**. A substituição reaproveita o backup já conferido e, no
+modo cópia, o item novo já enviado (id salvo), sem enviar de novo.
+
+**Pausar** termina o arquivo atual e não começa os próximos; **Cancelar**
+interrompe agora e devolve o que estava em andamento para a fila (o que já foi
+concluído fica salvo). **Reenfileirar falhas** coloca as tarefas que falharam
+naquela fase de volta na fila. Listar os vídeos de novo mantém o andamento
+dos que já existem, adiciona os novos, marca os que sumiram do servidor e
+redefine a análise de quem mudou no Immich (checksum ou tamanho).
+
+### Relatório
+
+A aba mostra a economia **prevista** (análise), a **confirmada** (tamanho real
+dos arquivos aprovados na verificação) e a já **substituída**, além de VMAF e
+CRF médios, e exporta **CSV** e **JSON** com uma linha por vídeo: ID, nome,
+status, data, duração, tamanho, codec original, CRF, VMAF da análise e o
+conferido, tamanho previsto, convertido, economia em bytes/%, contêiner,
+verificação, caminho do backup, estratégia, id do item novo, motivo e erro.
+
 ## Opções
 
 | Opção | Padrão | Para quê |
@@ -252,6 +322,14 @@ de saída e o mesmo relatório do painel; `Ctrl+C` encerra a árvore de processo
 | `GET /api/jobs/:id/report.csv\|report.json` | relatório |
 | `DELETE /api/jobs/:id` | remove do histórico |
 | `POST /api/reveal` | abre a pasta no explorador |
+| `GET /api/immich/config` / `POST /api/immich/config` | configuração do Immich (URL, chave, pastas, opções); a chave não é devolvida |
+| `POST /api/immich/test` | testa conexão/chave e descobre versão e estratégia de substituição |
+| `POST /api/immich/scan` | lista os vídeos do Immich e atualiza a fila |
+| `GET /api/immich/session?logSince=n` | estado, resumo, elegibilidade, caminhos e log |
+| `GET /api/immich/assets?offset&limit&status&q` | tarefas (paginadas) e resumo |
+| `POST /api/immich/start` | inicia uma fase (`{phase:'analyze'\|'convert'\|'replace', reanalyze?}`) |
+| `POST /api/immich/pause\|resume\|cancel\|retry-failed` | controle das fases |
+| `GET /api/immich/report.csv\|report.json` | relatório de economia (CSV/JSON) |
 | `GET /...` | arquivos estáticos da interface |
 
 ## Variáveis de ambiente
@@ -272,6 +350,7 @@ node tests/test-core.mjs        # núcleo: parsing real, opções, fila, CSV, me
 node tests/test-runner.mjs      # fila, pausa/cancelamento, persistência e HTTP
 node tests/test-metadata.mjs    # metadados: tags, capítulos e datas (ffmpeg real; pula sem ele)
 node tests/test-updater.mjs     # atualizador: versão, SHA256 e troca do AppImage
+node tests/test-immich.mjs      # aba Immich: núcleo, cliente, Immich falso e fluxo real com ffmpeg/ab-av1 (pula o E2E sem eles)
 node tests/check-encoding.mjs   # UTF-8 válido em todos os arquivos
 cd tests && npm install && node test-ui.mjs   # painel em jsdom (opcional)
 ```
@@ -288,12 +367,15 @@ roda núcleo, runner, atualizador, codificação e painel.
 av1-encoder/
 ├── standalone.html         # página
 ├── standalone.js           # shell mínimo da página
-├── tool.js / tool.css      # painel
+├── tool.js / tool.css      # painel (abas Conversor e Immich)
+├── immich-panel.js         # aba Immich
 ├── shell.css               # tokens/componentes base
 ├── icon.svg / favicon.ico / icon.png  # ícone do app (aba, AppImage e desktop)
 ├── iniciar-av1-encoder.cmd # launcher Windows (cria atalho com ícone)
 ├── lib/av1-core.js         # núcleo puro compartilhado
 ├── runner/worker.mjs       # fila, ab-av1, persistência
+├── runner/immich.mjs       # pipeline do Immich: análise, conversão, verificação e substituição com backup
+├── runner/immich-client.mjs # cliente HTTP do Immich (download/envio em streaming)
 ├── runner/metadata.mjs     # tags, capítulos e datas do original → saída
 ├── runner/updater.mjs      # atualização automática do AppImage
 ├── runner/open-panel.mjs   # abre o painel (janela --app do Chromium ou navegador padrão)
@@ -339,5 +421,7 @@ de modificação continuam sendo as do original.
 ## Segurança
 
 - O runner escuta apenas em `127.0.0.1` e recusa requisição de outra origem: só a própria página, servida por ele, fala com o serviço. Requisição sem `Origin` (curl, CLI) continua valendo, e `Host` precisa ser loopback.
-- Nada é enviado para a internet; não há telemetria nem upload.
+- Nada é enviado para a internet; não há telemetria nem upload. Na aba Immich, a única comunicação externa é com o servidor Immich que você configurar.
+- A chave de API do Immich fica em `.data/immich/config.json` nesta máquina, nunca é devolvida pela API do runner e só é enviada ao endereço do Immich configurado.
+- Na substituição, o backup do original na pasta escolhida precisa passar na conferência de SHA-1 antes de qualquer envio ao Immich.
 - O navegador só recebe caminhos e números; a execução é local.

@@ -25,6 +25,7 @@ try {
 }
 
 const coreSource = readFileSync(resolve(ROOT, 'lib', 'av1-core.js'), 'utf8');
+const immichSource = readFileSync(resolve(ROOT, 'immich-panel.js'), 'utf8');
 const toolSource = readFileSync(resolve(ROOT, 'tool.js'), 'utf8');
 
 let passed = 0;
@@ -96,6 +97,7 @@ function createHarness({ fetchImpl }) {
   window.fetch = (url, init) => fetchImpl(String(url), init || {});
 
   window.eval(coreSource);
+  window.eval(immichSource);
   window.eval(toolSource);
 
   const def = registered.find((entry) => entry.id === 'av1-encoder');
@@ -146,7 +148,8 @@ await test('runner offline: mostra instruções e esconde o formulário', async 
   ok(card.textContent.includes('Serviço local offline'));
   ok(card.textContent.includes('node runner/server.mjs'));
   ok(harness.body.querySelector('.av1-main').hidden);
-  ok(!harness.buttonByText('Iniciar'), 'rodapé não deveria oferecer Iniciar offline');
+  ok(!/Iniciar/.test(harness.footer.textContent), 'rodapé não deveria oferecer Iniciar offline');
+  ok(!harness.body.querySelector('.av1-tab-panel[data-panel="immich"] .av1-phase button.btn-primary:not([disabled])'), 'nenhuma fase do Immich deveria estar acionável offline');
   harness.cleanup();
 });
 
@@ -241,7 +244,7 @@ await test('runner online: escaneia, lista e inicia o job', async () => {
   ok(harness.body.querySelector('.av1-queue-head .av1-inline-status').textContent.includes('2 de 2'));
 
   // inicia
-  const start = harness.buttonByText('Iniciar');
+  const start = Array.from(harness.footer.querySelectorAll('button')).find((button) => button.textContent.trim().startsWith('Iniciar'));
   ok(start, 'botão iniciar não encontrado');
   start.dispatchEvent(new harness.window.Event('click'));
   await sleep(100);
@@ -438,6 +441,222 @@ await test('botão "Encerrar serviço" chama POST /api/shutdown e mostra o servi
     eq(busy.body.querySelector('.av1-runner-card').dataset.state, 'online');
   } finally {
     busy.cleanup();
+  }
+});
+
+await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório e rodapé próprio', async () => {
+  const state = {
+    scanned: false,
+    runState: 'idle',
+    activePhase: null,
+    pauseRequested: false,
+    calls: [],
+    config: {
+      serverUrl: 'http://192.168.1.130:2283', apiKey: '', apiKeySet: true,
+      workDir: 'D:\\av1\\work', backupDir: '',
+      options: { encoder: 'libsvtav1', preset: 8, minVmaf: 97, maxEncodedPercent: 100, samples: null, sampleDuration: null, pixFormat: null, keyint: null, svt: [], enc: [], vfilter: '', container: 'auto', concurrency: 1, minSavingsPercent: 5, replaceStrategy: 'auto' },
+    },
+  };
+  const emptyCounts = { pending: 0, analyzing: 0, analyzed: 0, converting: 0, verified: 0, replacing: 0, replaced: 0, 'no-gain': 0, skipped: 0, failed: 0 };
+  const emptySummary = {
+    total: 0, totalBytes: 0, counts: emptyCounts, analyzedCount: 0, convertedCount: 0, replacedCount: 0,
+    predictedInputBytes: 0, predictedOutputBytes: 0, predictedSavedBytes: 0, predictedSavedPercent: null,
+    confirmedInputBytes: 0, confirmedOutputBytes: 0, confirmedSavedBytes: 0, confirmedSavedPercent: null,
+    replacedSavedBytes: 0, avgVmaf: null, avgCrf: null,
+  };
+  const asset = {
+    id: 'a1', name: 'Ferias.mp4', size: 1000, durationMs: 3000, status: 'pending', failedPhase: null,
+    crf: null, vmaf: null, estimatedBytes: null, predictedPercent: null, source: null, encoded: null,
+    backup: null, replace: null, reason: null, error: null, missing: false, progress: null,
+    fileCreatedAt: '2021-07-14T08:09:10.000Z',
+  };
+  const scannedSummary = {
+    ...emptySummary,
+    total: 1,
+    totalBytes: 1000,
+    counts: { ...emptyCounts, pending: 1 },
+  };
+  const makeSession = () => ({
+    runState: state.runState,
+    activePhase: state.activePhase,
+    pauseRequested: state.pauseRequested,
+    active: state.runState === 'running' ? [{ id: 'a1', phase: state.activePhase }] : [],
+    summary: state.scanned ? scannedSummary : emptySummary,
+    server: {
+      serverVersion: { major: 4, minor: 0, patch: 1 }, user: { email: 'eu@exemplo.com' },
+      detected: 'copy', chosen: 'copy', replaceSupported: false,
+      warning: 'A lixeira do Immich ocupa espaço até ser esvaziada.', checkedAt: 123,
+    },
+    config: state.config,
+    paths: { workDir: state.config.workDir, backupDir: state.config.backupDir, backupConfigured: Boolean(state.config.backupDir), backupError: null },
+    options: state.config.options,
+    eligibility: { analyze: state.scanned && state.runState === 'idle' ? 1 : 0, convert: 0, replace: 0 },
+    failedByPhase: { analyze: 0, convert: 0, replace: 0 },
+    log: [{ seq: 1, at: Date.now(), level: 'info', text: 'Listagem do Immich: 1 vídeo(s); 1 novo(s).' }],
+    logSeq: 1,
+  });
+
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method || 'GET';
+    if (url.endsWith('/api/status')) {
+      return jsonResponse({
+        encoder: { ok: true, version: '0.11.5' }, ffmpeg: { ok: true, version: '7' },
+        platform: 'linux', cpuCount: 4, fake: false,
+      });
+    }
+    if (url.includes('/api/immich/session')) return jsonResponse(makeSession());
+    if (url.includes('/api/immich/assets')) {
+      return jsonResponse({
+        total: state.scanned ? 1 : 0,
+        filtered: state.scanned ? 1 : 0,
+        offset: 0,
+        limit: 50,
+        assets: state.scanned ? [asset] : [],
+        summary: state.scanned ? scannedSummary : emptySummary,
+      });
+    }
+    if (url.endsWith('/api/immich/config') && method === 'POST') {
+      const body = JSON.parse(init.body);
+      state.calls.push({ path: '/api/immich/config', body });
+      state.config = {
+        ...state.config,
+        serverUrl: body.serverUrl ?? state.config.serverUrl,
+        workDir: body.workDir ?? state.config.workDir,
+        backupDir: body.backupDir ?? state.config.backupDir,
+        apiKey: '',
+        apiKeySet: state.config.apiKeySet || Boolean(body.apiKey),
+        options: { ...state.config.options, ...(body.options || {}) },
+      };
+      return jsonResponse({ config: state.config });
+    }
+    if (url.endsWith('/api/immich/scan') && method === 'POST') {
+      state.calls.push({ path: '/api/immich/scan' });
+      state.scanned = true;
+      return jsonResponse({ ...makeSession(), added: 1, total: 1 });
+    }
+    if (url.endsWith('/api/immich/start') && method === 'POST') {
+      const body = JSON.parse(init.body);
+      state.calls.push({ path: '/api/immich/start', body });
+      state.runState = 'running';
+      state.activePhase = body.phase;
+      return jsonResponse(makeSession());
+    }
+    if (url.endsWith('/api/immich/pause') && method === 'POST') {
+      state.calls.push({ path: '/api/immich/pause' });
+      state.pauseRequested = true;
+      return jsonResponse(makeSession());
+    }
+    if (url.endsWith('/api/immich/resume') && method === 'POST') {
+      state.calls.push({ path: '/api/immich/resume' });
+      state.runState = 'running';
+      state.pauseRequested = false;
+      return jsonResponse(makeSession());
+    }
+    if (url.endsWith('/api/immich/cancel') && method === 'POST') {
+      state.calls.push({ path: '/api/immich/cancel' });
+      state.runState = 'idle';
+      state.activePhase = null;
+      state.pauseRequested = false;
+      return jsonResponse(makeSession());
+    }
+    if (url.includes('/api/jobs')) return jsonResponse({ jobs: [] });
+    return jsonResponse({ error: 'rota não mapeada' }, 404);
+  };
+
+  const harness = createHarness({ fetchImpl });
+  try {
+    harness.window.confirm = () => true;
+    await sleep(80);
+    const tab = harness.buttonByText('Immich');
+    ok(tab, 'aba Immich não encontrada');
+    tab.dispatchEvent(new harness.window.Event('click'));
+    await sleep(80);
+
+    const panel = harness.body.querySelector('.av1-tab-panel[data-panel="immich"]');
+    ok(panel && !panel.hidden, 'painel do Immich deveria estar visível');
+    const conversor = harness.body.querySelector('.av1-tab-panel[data-panel="conversor"]');
+    ok(conversor.hidden, 'conversor deveria ficar escondido');
+    ok(/pronto/i.test(harness.footer.textContent), `rodapé do Immich ausente: ${harness.footer.textContent}`);
+
+    // cartão do servidor e aviso da estratégia cópia
+    const cards = panel.querySelectorAll('.av1-runner-card');
+    const serverCard = cards[cards.length - 1];
+    eq(serverCard.dataset.state, 'online');
+    ok(serverCard.textContent.includes('Immich 4.0.1'), serverCard.textContent);
+    ok(serverCard.textContent.includes('eu@exemplo.com'), serverCard.textContent);
+
+    // três fases e aviso de backup obrigatório na substituição
+    eq(panel.querySelectorAll('.av1-phase').length, 3);
+    const replaceCard = panel.querySelector('.av1-phase[data-phase="replace"]');
+    ok(replaceCard.textContent.includes('Backup obrigatório'), 'deveria exigir a pasta de backup');
+    ok(replaceCard.querySelector('button.btn-primary').disabled, 'substituir deve começar desabilitado sem backup e sem verificados');
+    ok(serverCard.textContent.includes('lixeira'), 'aviso da estratégia cópia no cartão do servidor');
+
+    // campos preenchidos com a configuração salva
+    const values = Array.from(panel.querySelectorAll('input')).map((input) => input.value);
+    ok(values.includes('http://192.168.1.130:2283'), 'URL do Immich não preenchida');
+    ok(values.includes('97'), 'VMAF alvo 97 não preenchido');
+    ok(values.includes('D:\\av1\\work'), 'pasta de trabalho não preenchida');
+    ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
+    ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
+
+    // listar vídeos: salva config e chama /api/immich/scan
+    harness.buttonByText('Listar vídeos do Immich').dispatchEvent(new harness.window.Event('click'));
+    await sleep(150);
+    ok(state.calls.some((c) => c.path === '/api/immich/config'), 'listar deveria salvar a configuração antes');
+    ok(state.calls.some((c) => c.path === '/api/immich/scan'), 'listar deveria chamar /api/immich/scan');
+    const rows = panel.querySelectorAll('.av1-im-table tbody tr');
+    eq(rows.length, 1);
+    ok(rows[0].textContent.includes('Ferias.mp4'), rows[0].textContent);
+    ok(panel.querySelector('.av1-im-table').textContent.includes('Pendente'));
+    const tilesText = panel.querySelector('.av1-tiles').textContent;
+    ok(tilesText.includes('Vídeos') && tilesText.includes('Economia prevista'), 'tiles do relatório');
+    ok(panel.querySelector('.av1-im-log').textContent.includes('Listagem do Immich'), 'log da sessão');
+    ok(panel.querySelector('[data-section="immich-table"]').textContent.includes('1–1 de 1'), 'paginação');
+    const csvLink = Array.from(panel.querySelectorAll('a')).find((a) => a.getAttribute('href') === '/api/immich/report.csv');
+    ok(csvLink, 'link do CSV ausente');
+
+    // iniciar análise
+    const analyzeCard = panel.querySelector('.av1-phase[data-phase="analyze"]');
+    const analyzeBtn = analyzeCard.querySelector('button.btn-primary');
+    ok(!analyzeBtn.disabled, 'iniciar análise deveria estar habilitado com 1 pendente');
+    analyzeBtn.dispatchEvent(new harness.window.Event('click'));
+    await sleep(150);
+    const startCall = state.calls.find((c) => c.path === '/api/immich/start');
+    ok(startCall, 'não chamou /api/immich/start');
+    eq(startCall.body, { phase: 'analyze', reanalyze: false });
+    ok(/Análise em execução/.test(harness.footer.textContent), harness.footer.textContent);
+    const pauseBtn = Array.from(harness.footer.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Pausar');
+    ok(pauseBtn && !pauseBtn.disabled, 'botão Pausar deveria estar ativo');
+    pauseBtn.dispatchEvent(new harness.window.Event('click'));
+    await sleep(100);
+    ok(state.calls.some((c) => c.path === '/api/immich/pause'), 'não chamou /api/immich/pause');
+
+    // pausado → Retomar no rodapé
+    state.runState = 'paused';
+    state.pauseRequested = false;
+    state.scanned = true;
+    await sleep(1400);
+    const resumeBtn = Array.from(harness.footer.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Retomar');
+    ok(resumeBtn && !resumeBtn.hidden, 'botão Retomar deveria aparecer pausado');
+    resumeBtn.dispatchEvent(new harness.window.Event('click'));
+    await sleep(100);
+    ok(state.calls.some((c) => c.path === '/api/immich/resume'), 'não chamou /api/immich/resume');
+
+    // cancelar
+    const cancelBtn = Array.from(harness.footer.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Cancelar');
+    ok(cancelBtn && !cancelBtn.hidden, 'botão Cancelar deveria estar disponível');
+    cancelBtn.dispatchEvent(new harness.window.Event('click'));
+    await sleep(100);
+    ok(state.calls.some((c) => c.path === '/api/immich/cancel'), 'não chamou /api/immich/cancel');
+
+    // voltar para o conversor devolve o rodapé do conversor
+    harness.buttonByText('Conversor').dispatchEvent(new harness.window.Event('click'));
+    await sleep(60);
+    ok(!conversor.hidden && panel.hidden, 'conversor deveria reaparecer');
+    ok(harness.footer.textContent.includes('Iniciar') || harness.footer.textContent.includes('Serviço'), harness.footer.textContent);
+  } finally {
+    harness.cleanup();
   }
 });
 

@@ -1519,9 +1519,9 @@
 
   /* ------------------------------------------------------- pasta: diálogo */
 
-  function openFolderDialog({ target, title }) {
+  function openFolderDialog({ target = null, title, initial = '', onChoose = null }) {
     const dialog = el('dialog', { class: 'av1-dialog' });
-    const current = target.value.trim() || state.ui.inputFolder.value.trim() || '';
+    const current = String(initial || target?.value?.trim() || state.ui.inputFolder?.value?.trim() || '');
     const list = el('div', { class: 'av1-browser-list' });
     const pathLabel = el('code', { class: 'av1-browser-path', text: '…' });
     const drivesBox = el('div', { class: 'av1-drives' });
@@ -1533,9 +1533,12 @@
     };
 
     const choose = () => {
-      if (currentPath) target.value = currentPath;
-      saveFolders();
-      refreshPreviewSafe();
+      if (target && currentPath) target.value = currentPath;
+      if (typeof onChoose === 'function') onChoose(currentPath);
+      if (target) {
+        saveFolders();
+        refreshPreviewSafe();
+      }
       close();
     };
 
@@ -1691,7 +1694,81 @@
     };
   }
 
+  /* --------------------------------------------------------------- abas */
+
+  // O painel tem duas abas: o conversor de pastas (esta tela) e o pipeline do
+  // Immich (immich-panel.js). Cada aba monta o próprio conteúdo e controla o
+  // rodapé; a troca só alterna qual está visível.
+  function initTabs(body, ctx) {
+    const tabConversor = el('button', { class: 'av1-tab is-active', type: 'button', role: 'tab', 'aria-selected': 'true', dataset: { tab: 'conversor' } }, [el('span', { text: 'Conversor' })]);
+    const tabImmich = el('button', { class: 'av1-tab', type: 'button', role: 'tab', 'aria-selected': 'false', dataset: { tab: 'immich' } }, [el('span', { text: 'Immich' })]);
+    const tabBar = el('div', { class: 'av1-tabs', role: 'tablist' }, [tabConversor, tabImmich]);
+    const conversorBody = el('div', { class: 'av1-tab-panel', dataset: { panel: 'conversor' } });
+    const immichBody = el('div', { class: 'av1-tab-panel', dataset: { panel: 'immich' }, hidden: true });
+
+    let active = 'conversor';
+    let conversorFooter = null;
+    let immichFooter = null;
+    let immichPanel = null;
+
+    const setActive = (name) => {
+      active = name;
+      tabConversor.classList.toggle('is-active', name === 'conversor');
+      tabImmich.classList.toggle('is-active', name === 'immich');
+      tabConversor.setAttribute('aria-selected', name === 'conversor' ? 'true' : 'false');
+      tabImmich.setAttribute('aria-selected', name === 'immich' ? 'true' : 'false');
+      conversorBody.hidden = name !== 'conversor';
+      immichBody.hidden = name !== 'immich';
+      ctx.setFooter(name === 'conversor' ? conversorFooter : immichFooter);
+      if (name === 'immich') immichPanel?.onShow?.();
+      else {
+        try { refreshPreviewSafe(); } catch { /* prévia é cosmética */ }
+      }
+    };
+
+    const conversorCtx = {
+      ...ctx,
+      setFooter: (node) => {
+        conversorFooter = node || null;
+        if (active === 'conversor') ctx.setFooter(node);
+      },
+    };
+    const immichCtx = {
+      ...ctx,
+      setFooter: (node) => {
+        immichFooter = node || null;
+        if (active === 'immich') ctx.setFooter(node);
+      },
+    };
+
+    body.append(tabBar, conversorBody, immichBody);
+    init(conversorBody, conversorCtx);
+
+    const factory = global.Av1ImmichPanel;
+    if (factory && typeof factory.create === 'function') {
+      immichPanel = factory.create(immichBody, immichCtx, {
+        el,
+        api,
+        fmt,
+        makeSwitch,
+        textField,
+        numberField,
+        selectField,
+        pickFolder: (options) => openFolderDialog(options),
+      });
+    } else {
+      immichBody.append(el('p', { class: 'muted', text: 'O painel do Immich não foi carregado (immich-panel.js).' }));
+    }
+
+    tabConversor.addEventListener('click', () => setActive('conversor'));
+    tabImmich.addEventListener('click', () => setActive('immich'));
+    setActive('conversor');
+    ctx.onClose?.(() => {
+      try { immichPanel?.destroy?.(); } catch { /* nada */ }
+    });
+  }
+
   /* ------------------------------------------------------------- registro */
 
-  Shell.register({ id: 'av1-encoder', init });
+  Shell.register({ id: 'av1-encoder', init: initTabs });
 })(window);

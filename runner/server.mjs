@@ -25,6 +25,7 @@ import { homedir, cpus, platform, arch } from 'node:os';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createJobManager, runCommand } from './worker.mjs';
+import { createImmichManager } from './immich.mjs';
 import { createUpdater } from './updater.mjs';
 import { panelLaunch } from './open-panel.mjs';
 
@@ -60,6 +61,15 @@ const manager = createJobManager({
   ...(process.env.AV1_DATA_DIR ? { dataDir: process.env.AV1_DATA_DIR } : {}),
 });
 
+// Pipeline do Immich: mesma pasta de dados, mesmos binários (ab-av1/ffmpeg).
+const immich = createImmichManager({
+  dataDir: manager.paths.dataDir,
+  encoderPath: manager.paths.encoderPath,
+  ffmpegPath: manager.paths.ffmpegPath,
+  ffprobePath: manager.paths.ffprobePath,
+  fake: FAKE,
+});
+
 // Só age quando roda dentro do AppImage (APPIMAGE definido pelo runtime).
 const updater = createUpdater({ currentVersion: C.VERSION });
 
@@ -81,6 +91,11 @@ async function shutdown(reason) {
     await manager.shutdown();
   } catch (err) {
     console.error(`  Falha ao interromper os jobs: ${err.message}`);
+  }
+  try {
+    await immich.shutdown();
+  } catch (err) {
+    console.error(`  Falha ao interromper o pipeline do Immich: ${err.message}`);
   }
   server.close(() => process.exit(0));
 }
@@ -385,6 +400,7 @@ const server = createServer(async (req, res) => {
         version: C.VERSION,
         ...env,
         active: manager.hasActive(),
+        immichActive: immich.hasActive(),
         jobs: manager.list().length,
         uptimeSeconds: Math.round(process.uptime()),
         update: updater.state(),
@@ -534,6 +550,74 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    /* ---------------------------------------------------------- immich */
+    if (path === '/api/immich/config' && req.method === 'GET') {
+      return sendJson(res, 200, { config: immich.getConfig() });
+    }
+
+    if (path === '/api/immich/config' && req.method === 'POST') {
+      const body = await readJson(req);
+      return sendJson(res, 200, { config: await immich.saveConfig(body || {}) });
+    }
+
+    if (path === '/api/immich/test' && req.method === 'POST') {
+      const body = await readJson(req);
+      return sendJson(res, 200, await immich.test({ serverUrl: body.serverUrl, apiKey: body.apiKey }));
+    }
+
+    if (path === '/api/immich/scan' && req.method === 'POST') {
+      return sendJson(res, 200, await immich.scan());
+    }
+
+    if (path === '/api/immich/session' && req.method === 'GET') {
+      const logSince = Number(url.searchParams.get('logSince') || 0);
+      return sendJson(res, 200, await immich.session({ logSince }));
+    }
+
+    if (path === '/api/immich/assets' && req.method === 'GET') {
+      return sendJson(res, 200, await immich.assets({
+        offset: Number(url.searchParams.get('offset') || 0),
+        limit: Number(url.searchParams.get('limit') || 100),
+        status: url.searchParams.get('status') || '',
+        q: url.searchParams.get('q') || '',
+      }));
+    }
+
+    if (path === '/api/immich/start' && req.method === 'POST') {
+      const body = await readJson(req);
+      return sendJson(res, 200, await immich.start(body.phase, { reanalyze: body.reanalyze === true }));
+    }
+
+    if (path === '/api/immich/pause' && req.method === 'POST') {
+      return sendJson(res, 200, await immich.pause());
+    }
+
+    if (path === '/api/immich/resume' && req.method === 'POST') {
+      return sendJson(res, 200, await immich.resume());
+    }
+
+    if (path === '/api/immich/cancel' && req.method === 'POST') {
+      return sendJson(res, 200, await immich.cancel());
+    }
+
+    if (path === '/api/immich/retry-failed' && req.method === 'POST') {
+      const body = await readJson(req);
+      return sendJson(res, 200, await immich.retryFailed(body.phase));
+    }
+
+    if (path === '/api/immich/report.csv' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="relatorio-immich-av1.csv"',
+        'Cache-Control': 'no-store',
+      });
+      return res.end(`\uFEFF${immich.reportCsv()}`);
+    }
+
+    if (path === '/api/immich/report.json' && req.method === 'GET') {
+      return sendJson(res, 200, immich.reportJson());
+    }
+
     /* ------------------------------------------------------- utilidades */
     if (path === '/api/update/check' && req.method === 'POST') {
       // Força a consulta ao release agora; o download (se houver) segue em segundo plano.
@@ -587,7 +671,12 @@ const server = createServer(async (req, res) => {
 
 /* ---------------------------------------------------------------- boot */
 
-manager.init().then(() => {
+manager.init().then(async () => {
+  try {
+    await immich.init();
+  } catch (err) {
+    console.error(`  Falha ao iniciar o pipeline do Immich: ${err.message}`);
+  }
   updater.start();
   server.listen(PORT, '127.0.0.1', () => {
     const url = `http://127.0.0.1:${PORT}`;
@@ -595,6 +684,7 @@ manager.init().then(() => {
     console.log('  Codificador AV1 — serviço local');
     console.log(`  → ${url}  (interface standalone)`);
     console.log(`  → ab-av1: ${manager.paths.encoderPath}${FAKE ? '  [MODO FAKE]' : ''}`);
+    console.log('  → Immich: aba "Immich" do painel');
     console.log('');
     console.log('  Ctrl+C ou o botão "Encerrar serviço" no painel para encerrar.');
     console.log('');
