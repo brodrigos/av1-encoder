@@ -142,6 +142,41 @@ export function formatServerDuration(seconds, major = 2) {
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(milli).padStart(3, '0')}`;
 }
 
+/**
+ * VMAF alvo efetivo da tarefa: o alvo salvo pela reanálise ("sem ganho" com
+ * VMAF menor) ou o alvo global das opções.
+ */
+export function effectiveVmafTarget(task, options = DEFAULT_OPTIONS) {
+  const own = Number(task?.vmafTarget);
+  if (Number.isFinite(own) && own > 0) return own;
+  return Number(options?.minVmaf);
+}
+
+/**
+ * Planeja a reanálise dos vídeos "Sem ganho" com um VMAF alvo menor. Devolve
+ * só tarefas nesse status (nunca analisadas, puladas ou de outras fases) cujo
+ * alvo atual é maior que o novo valor.
+ */
+export function planNoGainReanalysis(assets = [], vmafTarget, options = DEFAULT_OPTIONS) {
+  const target = Number(vmafTarget);
+  if (!Number.isFinite(target) || target < 50 || target > 100) {
+    return { tasks: [], error: 'Informe um VMAF alvo entre 50 e 100 para a reanálise.', status: 400 };
+  }
+  const candidates = (assets || []).filter((task) => task && !task.missing && task.status === 'no-gain');
+  if (!candidates.length) {
+    return { tasks: [], error: 'Nenhum vídeo com "Sem ganho" para reanalisar.', status: 409 };
+  }
+  const eligible = candidates.filter((task) => target < effectiveVmafTarget(task, options));
+  if (!eligible.length) {
+    return {
+      tasks: [],
+      error: `O VMAF informado (${target}) não é menor que o alvo usado na análise desses vídeos. Use um valor menor.`,
+      status: 409,
+    };
+  }
+  return { tasks: eligible, error: null, status: null };
+}
+
 export function safeFileName(name) {
   const base = String(name || '').replace(/^.*[\\/]/, '');
   const cleaned = base
@@ -647,6 +682,7 @@ export function createImmichManager({
       failedPhase: task.failedPhase || null,
       crf: task.crf ?? null,
       vmaf: task.vmaf ?? null,
+      vmafTarget: task.vmafTarget ?? null,
       estimatedBytes: task.estimatedBytes ?? null,
       predictedPercent: task.estimatedBytes && task.size
         ? (1 - task.estimatedBytes / task.size) * 100
@@ -768,6 +804,7 @@ export function createImmichManager({
           failedPhase: null,
           crf: null,
           vmaf: null,
+          vmafTarget: null,
           estimatedBytes: null,
           analysis: null,
           source: null,
@@ -803,7 +840,7 @@ export function createImmichManager({
       if (changed && hadProgress) {
         // O arquivo mudou no Immich: análise e conversão antigas não valem mais.
         Object.assign(existing, {
-          status: 'pending', failedPhase: null, crf: null, vmaf: null, estimatedBytes: null,
+          status: 'pending', failedPhase: null, crf: null, vmaf: null, vmafTarget: null, estimatedBytes: null,
           analysis: null, source: null, encoded: null, replace: null, reason: null, error: null,
           progress: null,
         });
@@ -1121,6 +1158,7 @@ export function createImmichManager({
 
   async function analyzeTask(task) {
     const options = config.options;
+    const targetVmaf = effectiveVmafTarget(task, options);
     const client = makeClient();
     const originalPath = originalPathFor(task);
     task.status = 'analyzing';
@@ -1176,8 +1214,8 @@ export function createImmichManager({
         await saveSession(true);
         return;
       }
-      const args = C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions(options) });
-      log('info', `[análise] ${task.name}: procurando o CRF para VMAF ${options.minVmaf}...`, task.id);
+      const args = C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions({ ...options, minVmaf: targetVmaf }) });
+      log('info', `[análise] ${task.name}: procurando o CRF para VMAF ${targetVmaf}...`, task.id);
       const state = C.createFileState({
         path: originalPath, name: task.name, size: realSize, duration: task.source.duration,
       });
@@ -1200,7 +1238,7 @@ export function createImmichManager({
       if (noCrf || /suitable crf/i.test(combined)) {
         Object.assign(task, {
           status: 'no-gain', crf: null, vmaf: null, estimatedBytes: null, analysis: null, progress: null,
-          reason: `Não há CRF que atinja VMAF ${options.minVmaf} e fique menor que o original.`,
+          reason: `Não há CRF que atinja VMAF ${targetVmaf} e fique menor que o original.`,
           updatedAt: nowIso(),
         });
         log('info', `[análise] ${task.name}: sem ganho — ${task.reason}`, task.id);
@@ -1216,7 +1254,7 @@ export function createImmichManager({
         vmaf: state.vmaf,
         estimatedBytes: predicted,
         analyzedChecksum: checksumToBase64(checksum),
-        analysis: { crf: state.crf, vmaf: state.vmaf, predictedBytes: predicted, predictedSavedPercent, at: nowIso() },
+        analysis: { crf: state.crf, vmaf: state.vmaf, vmafTarget, predictedBytes: predicted, predictedSavedPercent, at: nowIso() },
         progress: null,
         updatedAt: nowIso(),
       });
@@ -1331,6 +1369,7 @@ export function createImmichManager({
    */
   async function verifyEncoded({ task, originalPath, encodedPath, options, sourceProbe, sourceBytes }) {
     checkAbort();
+    const targetVmaf = effectiveVmafTarget(task, options);
     const targetProbe = await probe(encodedPath);
     const targetInfo = await stat(encodedPath);
     const targetBytes = targetInfo.size;
@@ -1409,13 +1448,13 @@ export function createImmichManager({
     // 5) VMAF do arquivo inteiro contra o original
     const { vmaf } = await computeVmaf(encodedPath, originalPath, task);
     checks.vmaf = vmaf;
-    const minAccepted = Number(options.minVmaf) - 0.5;
+    const minAccepted = targetVmaf - 0.5;
     if (!(vmaf >= minAccepted)) {
       return {
         ok: false,
         vmafTooLow: true,
         vmaf,
-        failures: [`VMAF conferido ${vmaf.toFixed(2)} abaixo do alvo ${options.minVmaf} (mínimo aceito ${minAccepted.toFixed(2)})`],
+        failures: [`VMAF conferido ${vmaf.toFixed(2)} abaixo do alvo ${targetVmaf} (mínimo aceito ${minAccepted.toFixed(2)})`],
         checks,
       };
     }
@@ -1424,6 +1463,7 @@ export function createImmichManager({
 
   async function convertTask(task) {
     const options = config.options;
+    const targetVmaf = effectiveVmafTarget(task, options);
     const client = makeClient();
     const originalPath = originalPathFor(task);
     const tmpEncoded = join(pathsNow().tempDir, `${task.id}-encode.${C.immichTargetContainer({ originalName: task.name, preferred: options.container })}`);
@@ -1543,7 +1583,7 @@ export function createImmichManager({
           await rm(tmpPath, { force: true }).catch(() => {});
           if (verified.vmafTooLow && attempt < 2) {
             const nextCrf = Math.max(1, Math.round((crf - 2) * 100) / 100);
-            log('warn', `[conversão] ${task.name}: VMAF conferido ${Number(verified.vmaf).toFixed(2)} abaixo do alvo ${options.minVmaf}; refazendo com CRF ${nextCrf}.`, task.id);
+            log('warn', `[conversão] ${task.name}: VMAF conferido ${Number(verified.vmaf).toFixed(2)} abaixo do alvo ${targetVmaf}; refazendo com CRF ${nextCrf}.`, task.id);
             crf = nextCrf;
             continue;
           }
@@ -2030,9 +2070,15 @@ export function createImmichManager({
     await saveSession(true);
   }
 
-  async function start(phase, { reanalyze = false } = {}) {
+  async function start(phase, { reanalyze = false, reanalyzeNoGain = false, vmafTarget = null } = {}) {
     if (!['analyze', 'convert', 'replace'].includes(phase)) throw httpError('Fase inválida.', 400);
     if (run.loop) throw httpError('Já existe uma fase em execução. Aguarde terminar ou cancele.', 409);
+    let noGainReset = null;
+    if (phase === 'analyze' && reanalyzeNoGain) {
+      const plan = planNoGainReanalysis(session.assets, vmafTarget, config.options);
+      if (plan.error) throw httpError(plan.error, plan.status || 400);
+      noGainReset = plan.tasks;
+    }
     const client = makeClient();
     // Confere conexão e versão do servidor antes de começar (define a estratégia).
     await refreshServerInfo(client);
@@ -2055,7 +2101,7 @@ export function createImmichManager({
         if (task.missing) continue;
         if (task.status !== 'analyzed' && task.status !== 'no-gain') continue;
         Object.assign(task, {
-          status: 'pending', failedPhase: null, crf: null, vmaf: null, estimatedBytes: null,
+          status: 'pending', failedPhase: null, crf: null, vmaf: null, vmafTarget: null, estimatedBytes: null,
           analysis: null, source: null, encoded: null, replace: null, reason: null, error: null,
           progress: null, updatedAt: nowIso(),
         });
@@ -2063,7 +2109,21 @@ export function createImmichManager({
       }
       if (marked) log('info', `${marked} vídeo(s) marcados para reanálise.`);
     }
-    const queue = eligibleTasks(phase, { reanalyze: phase === 'analyze' && Boolean(reanalyze) });
+    if (phase === 'analyze' && reanalyzeNoGain && noGainReset) {
+      // Só os vídeos "Sem ganho" escolhidos; cada um guarda o VMAF menor para
+      // a análise e para a verificação da conversão.
+      for (const task of noGainReset) {
+        Object.assign(task, {
+          status: 'pending', failedPhase: null, crf: null, vmaf: null, vmafTarget: Number(vmafTarget), estimatedBytes: null,
+          analysis: null, source: null, encoded: null, replace: null, reason: null, error: null,
+          progress: null, updatedAt: nowIso(),
+        });
+      }
+      log('info', `${noGainReset.length} vídeo(s) "sem ganho" marcados para reanálise com VMAF ${Number(vmafTarget)}.`);
+    }
+    const queue = phase === 'analyze' && reanalyzeNoGain
+      ? noGainReset
+      : eligibleTasks(phase, { reanalyze: phase === 'analyze' && Boolean(reanalyze) });
     if (!queue.length) {
       throw httpError(
         phase === 'analyze'

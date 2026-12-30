@@ -35,6 +35,7 @@ const {
 } = await import('../runner/immich-client.mjs');
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
+  effectiveVmafTarget, planNoGainReanalysis,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -407,6 +408,32 @@ await test('duração do Immich e formato enviado por versão', async () => {
   eq(resolveStrategy({ preferred: 'copy', version: { major: 2, minor: 5 } }), 'copy');
   eq(safeFileName('../../etc/passwd'), 'passwd');
   eq(safeFileName('a:b?.mp4'), 'a_b_.mp4');
+});
+
+await test('reanálise sem ganho: só vídeos "no-gain" e só com VMAF menor por tarefa', async () => {
+  const assets = [
+    { id: 'p', status: 'pending' },
+    { id: 'a', status: 'analyzed', vmafTarget: null },
+    { id: 'g1', status: 'no-gain', vmafTarget: null },
+    { id: 'g2', status: 'no-gain', vmafTarget: 96 },
+    { id: 'g3', status: 'no-gain', vmafTarget: 94 },
+    { id: 'gm', status: 'no-gain', missing: true },
+    { id: 's', status: 'skipped' },
+  ];
+  const options = { ...DEFAULT_OPTIONS, minVmaf: 97 };
+  eq(effectiveVmafTarget(assets[2], options), 97, 'sem alvo próprio usa o global');
+  eq(effectiveVmafTarget(assets[3], options), 96, 'alvo próprio da reanálise');
+
+  const same = planNoGainReanalysis(assets, 97, options);
+  ok(same.error && /menor/.test(same.error), `alvo igual deveria recusar: ${same.error}`);
+  ok(planNoGainReanalysis(assets, 0, options).error, 'VMAF fora da faixa deveria recusar');
+  ok(planNoGainReanalysis(assets, 'x', options).error, 'VMAF não numérico deveria recusar');
+  ok(planNoGainReanalysis([{ id: 'a', status: 'analyzed' }], 95, options).error, 'sem no-gain não há reanálise');
+
+  const plan95 = planNoGainReanalysis(assets, 95, options);
+  eq(plan95.error, null);
+  eq(plan95.tasks.map((t) => t.id).join(','), 'g1,g2', 'só no-gain com alvo atual maior que 95');
+  eq(planNoGainReanalysis(assets, 93, options).tasks.map((t) => t.id).join(','), 'g1,g2,g3');
 });
 
 await test('pasta de backup: obrigatória, fora da pasta de trabalho', async () => {

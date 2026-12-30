@@ -585,7 +585,11 @@ const server = createServer(async (req, res) => {
 
     if (path === '/api/immich/start' && req.method === 'POST') {
       const body = await readJson(req);
-      return sendJson(res, 200, await immich.start(body.phase, { reanalyze: body.reanalyze === true }));
+      return sendJson(res, 200, await immich.start(body.phase, {
+        reanalyze: body.reanalyze === true,
+        reanalyzeNoGain: body.reanalyzeNoGain === true,
+        vmafTarget: body.vmafTarget ?? null,
+      }));
     }
 
     if (path === '/api/immich/pause' && req.method === 'POST') {

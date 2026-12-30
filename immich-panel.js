@@ -209,9 +209,33 @@
         el('span', { text: info.start }),
       ]);
       const extraBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', disabled: true, hidden: true });
+      let noGainRow = null;
+      let noGainInput = null;
+      let noGainBtn = null;
       if (phase === 'analyze') {
         extraBtn.append(el('span', { text: 'Reanalisar todos' }));
         extraBtn.addEventListener('click', () => startPhase('analyze', { reanalyze: true }));
+        noGainInput = el('input', {
+          class: 'field-input av1-im-reanalyze-input',
+          type: 'number',
+          min: '50',
+          max: '100',
+          step: '0.5',
+          'aria-label': 'VMAF alvo para reanalisar os vídeos sem ganho',
+          title: 'VMAF alvo para reanalisar os vídeos sem ganho (precisa ser menor que o alvo usado na análise)',
+        });
+        noGainBtn = el('button', { class: 'btn btn-ghost btn-sm av1-im-reanalyze-btn', type: 'button', disabled: true, onclick: () => reanalyzeNoGain() }, [
+          el('span', { text: 'Reanalisar sem ganho' }),
+        ]);
+        noGainInput.addEventListener('input', () => {
+          noGainInput.dataset.touched = '1';
+          noGainBtn.firstElementChild.textContent = `Reanalisar sem ganho (VMAF ${noGainInput.value || '?'})`;
+        });
+        noGainRow = el('div', { class: 'av1-im-reanalyze', hidden: true }, [
+          el('label', { text: 'VMAF menor só para os "Sem ganho"' }),
+          noGainInput,
+          noGainBtn,
+        ]);
       } else {
         extraBtn.append(el('span', { text: 'Reenfileirar falhas' }));
         extraBtn.addEventListener('click', () => retryFailed(phase));
@@ -220,10 +244,11 @@
         el('h4', { class: 'av1-phase-title', text: info.title }),
         el('p', { class: 'av1-phase-desc', text: info.desc }),
         note,
+        noGainRow,
         el('div', { class: 'av1-phase-foot' }, [startBtn, extraBtn]),
         count,
       ]);
-      phaseNodes[phase] = { card, count, note, startBtn, extraBtn };
+      phaseNodes[phase] = { card, count, note, startBtn, extraBtn, noGainRow, noGainInput, noGainBtn };
       phasesBox.append(card);
     }
 
@@ -436,7 +461,7 @@
       }
     }
 
-    async function startPhase(phase, { reanalyze = false } = {}) {
+    async function startPhase(phase, { reanalyze = false, reanalyzeNoGain = false, vmafTarget = null } = {}) {
       if (busy()) return;
       try {
         if (phase === 'replace') {
@@ -455,13 +480,40 @@
           if (!ok) return;
         }
         await saveAll({ quiet: true });
-        await api('/api/immich/start', { method: 'POST', body: JSON.stringify({ phase, reanalyze }) });
-        ctx.toast(reanalyze ? 'Reanálise iniciada.' : `Fase iniciada: ${PHASE_LABEL[phase]}.`, 'success');
+        const payload = { phase, reanalyze };
+        if (reanalyzeNoGain) {
+          payload.reanalyzeNoGain = true;
+          payload.vmafTarget = vmafTarget;
+        }
+        await api('/api/immich/start', { method: 'POST', body: JSON.stringify(payload) });
+        ctx.toast(reanalyzeNoGain
+          ? `Reanálise dos vídeos sem ganho iniciada com VMAF ${vmafTarget}.`
+          : reanalyze ? 'Reanálise iniciada.' : `Fase iniciada: ${PHASE_LABEL[phase]}.`, 'success');
         await poll({ forceAssets: true });
       } catch (err) {
         ctx.toast(err.message, 'error');
         await poll({ forceAssets: true });
       }
+    }
+
+    function suggestedNoGainVmaf() {
+      const base = Number(state.session?.options?.minVmaf) || 97;
+      return Math.max(50, Math.round((base - 2) * 2) / 2);
+    }
+
+    async function reanalyzeNoGain() {
+      if (busy()) return;
+      const input = phaseNodes.analyze.noGainInput;
+      const value = Number(input?.value);
+      if (!Number.isFinite(value) || value < 50 || value > 100) {
+        ctx.toast('Informe um VMAF alvo entre 50 e 100 para a reanálise.', 'warning');
+        return;
+      }
+      const ok = typeof global.confirm === 'function'
+        ? global.confirm(`Reanalisar os vídeos "Sem ganho" com VMAF alvo ${value}?\n\nSó os vídeos com a flag "Sem ganho" serão refeitos; os já analisados não mudam.`)
+        : true;
+      if (!ok) return;
+      await startPhase('analyze', { reanalyzeNoGain: true, vmafTarget: value });
     }
 
     async function pausePhase() {
@@ -649,6 +701,15 @@
       a.startBtn.disabled = !idle || eligible.analyze === 0;
       a.extraBtn.hidden = !(c.analyzed + c['no-gain'] > 0);
       a.extraBtn.disabled = !idle || c.analyzed + c['no-gain'] === 0;
+      if (a.noGainRow) {
+        const noGain = c['no-gain'] || 0;
+        a.noGainRow.hidden = noGain === 0;
+        const suggested = suggestedNoGainVmaf();
+        if (!a.noGainInput.dataset.touched) a.noGainInput.value = String(suggested);
+        a.noGainInput.disabled = !idle || noGain === 0;
+        a.noGainBtn.disabled = !idle || noGain === 0;
+        a.noGainBtn.firstElementChild.textContent = `Reanalisar sem ganho (VMAF ${a.noGainInput.value || suggested})`;
+      }
 
       // Conversão
       const v = phaseNodes.convert;
@@ -722,6 +783,13 @@
       return el('span', { class: `av1-im-sub ${extraClass}`.trim(), text, title: text });
     }
 
+    /** Link direto para o vídeo no Immich (visor de fotos/vídeos: /photos/<id>). */
+    function assetWebUrl(id) {
+      const base = String(state.session?.config?.serverUrl || '').replace(/\/+$/, '');
+      if (!base || !id) return '';
+      return `${base}/photos/${encodeURIComponent(id)}`;
+    }
+
     function renderTable() {
       const data = state.assets;
       tableBody.textContent = '';
@@ -747,6 +815,13 @@
         if (task.error) status.append(imSub(task.error, 'av1-im-error'));
 
         const vmafText = `${task.vmaf !== null ? fmt.number(task.vmaf, 2) : '—'} / ${task.encoded?.vmaf !== undefined && task.encoded?.vmaf !== null ? fmt.number(task.encoded.vmaf, 2) : '—'}`;
+        const vmafTargetNote = task.vmafTarget !== null && task.vmafTarget !== undefined
+          ? `alvo ${fmt.number(task.vmafTarget, 1)}`
+          : '';
+        const vmafCell = el('td', {}, [
+          el('div', { text: vmafText }),
+          vmafTargetNote ? imSub(vmafTargetNote) : null,
+        ]);
         const encodedText = task.encoded?.bytes ? fmt.bytes(task.encoded.bytes) : '—';
         let savingsText = '—';
         if (task.encoded?.bytes && task.size) {
@@ -754,8 +829,15 @@
           const pct = saved / task.size * 100;
           savingsText = `${fmt.bytes(saved)} (${signedPercent(pct)})`;
         }
+        const href = assetWebUrl(task.id);
+        const nameEl = href
+          ? el('a', {
+            class: 'av1-im-link', href, target: '_blank', rel: 'noopener noreferrer',
+            title: `Abrir no Immich (${task.id})`, text: task.name || task.id,
+          })
+          : el('strong', { text: task.name || task.id, title: task.id });
         const nameCell = el('div', { class: 'av1-im-name' }, [
-          el('strong', { text: task.name || task.id, title: task.id }),
+          nameEl,
           el('span', { text: [task.fileCreatedAt ? new Date(task.fileCreatedAt).toLocaleDateString('pt-BR') : '', task.backup?.path ? 'backup salvo' : ''].filter(Boolean).join(' · ') }),
         ]);
 
@@ -764,7 +846,7 @@
           el('td', {}, [status]),
           el('td', { text: fmt.bytes(task.size) }),
           el('td', { text: task.crf !== null && task.crf !== undefined ? fmt.number(task.crf, 2) : '—' }),
-          el('td', { text: vmafText }),
+          vmafCell,
           el('td', { text: encodedText }),
           el('td', { text: savingsText }),
         ]));

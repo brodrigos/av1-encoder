@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.5.0-x86_64.AppImage
-./Codificador_AV1-1.5.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.5.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.6.0-x86_64.AppImage
+./Codificador_AV1-1.6.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.6.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -249,6 +249,13 @@ concluído fica salvo). **Reenfileirar falhas** coloca as tarefas que falharam
 naquela fase de volta na fila. Listar os vídeos de novo mantém o andamento
 dos que já existem, adiciona os novos, marca os que sumiram do servidor e
 redefine a análise de quem mudou no Immich (checksum ou tamanho).
+
+**Reanalisar sem ganho** refaz a análise **só** dos vídeos com a flag
+"Sem ganho", com um VMAF alvo menor escolhido na hora (precisa ser menor que
+o alvo usado na análise do vídeo). O valor fica gravado em cada vídeo e é o
+que a conversão usa para conferir o VMAF; **Reanalisar todos** volta ao VMAF
+alvo das opções. Na listagem, o nome do arquivo é um link que abre o vídeo no
+Immich (`/photos/<id>`).
 
 ### Relatório
 

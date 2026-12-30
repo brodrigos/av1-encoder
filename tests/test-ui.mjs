@@ -447,6 +447,7 @@ await test('botão "Encerrar serviço" chama POST /api/shutdown e mostra o servi
 await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório e rodapé próprio', async () => {
   const state = {
     scanned: false,
+    noGain: false,
     runState: 'idle',
     activePhase: null,
     pauseRequested: false,
@@ -476,12 +477,18 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     totalBytes: 1000,
     counts: { ...emptyCounts, pending: 1 },
   };
+  const noGainSummary = {
+    ...emptySummary,
+    total: 1,
+    totalBytes: 1000,
+    counts: { ...emptyCounts, 'no-gain': 1 },
+  };
   const makeSession = () => ({
     runState: state.runState,
     activePhase: state.activePhase,
     pauseRequested: state.pauseRequested,
     active: state.runState === 'running' ? [{ id: 'a1', phase: state.activePhase }] : [],
-    summary: state.scanned ? scannedSummary : emptySummary,
+    summary: state.scanned ? (state.noGain ? noGainSummary : scannedSummary) : emptySummary,
     server: {
       serverVersion: { major: 4, minor: 0, patch: 1 }, user: { email: 'eu@exemplo.com' },
       detected: 'copy', chosen: 'copy', replaceSupported: false,
@@ -490,7 +497,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     config: state.config,
     paths: { workDir: state.config.workDir, backupDir: state.config.backupDir, backupConfigured: Boolean(state.config.backupDir), backupError: null },
     options: state.config.options,
-    eligibility: { analyze: state.scanned && state.runState === 'idle' ? 1 : 0, convert: 0, replace: 0 },
+    eligibility: { analyze: state.scanned && !state.noGain && state.runState === 'idle' ? 1 : 0, convert: 0, replace: 0 },
     failedByPhase: { analyze: 0, convert: 0, replace: 0 },
     log: [{ seq: 1, at: Date.now(), level: 'info', text: 'Listagem do Immich: 1 vídeo(s); 1 novo(s).' }],
     logSeq: 1,
@@ -506,13 +513,14 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     }
     if (url.includes('/api/immich/session')) return jsonResponse(makeSession());
     if (url.includes('/api/immich/assets')) {
+      const current = state.noGain ? { ...asset, status: 'no-gain', reason: 'sem ganho' } : asset;
       return jsonResponse({
         total: state.scanned ? 1 : 0,
         filtered: state.scanned ? 1 : 0,
         offset: 0,
         limit: 50,
-        assets: state.scanned ? [asset] : [],
-        summary: state.scanned ? scannedSummary : emptySummary,
+        assets: state.scanned ? [current] : [],
+        summary: state.scanned ? (state.noGain ? noGainSummary : scannedSummary) : emptySummary,
       });
     }
     if (url.endsWith('/api/immich/config') && method === 'POST') {
@@ -609,6 +617,10 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     eq(rows.length, 1);
     ok(rows[0].textContent.includes('Ferias.mp4'), rows[0].textContent);
     ok(panel.querySelector('.av1-im-table').textContent.includes('Pendente'));
+    const videoLink = rows[0].querySelector('a.av1-im-link');
+    ok(videoLink, 'nome do vídeo deveria ser um link para o Immich');
+    eq(videoLink.getAttribute('href'), 'http://192.168.1.130:2283/photos/a1');
+    eq(videoLink.getAttribute('target'), '_blank');
     const tilesText = panel.querySelector('.av1-tiles').textContent;
     ok(tilesText.includes('Vídeos') && tilesText.includes('Economia prevista'), 'tiles do relatório');
     ok(panel.querySelector('.av1-im-log').textContent.includes('Listagem do Immich'), 'log da sessão');
@@ -649,6 +661,23 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     cancelBtn.dispatchEvent(new harness.window.Event('click'));
     await sleep(100);
     ok(state.calls.some((c) => c.path === '/api/immich/cancel'), 'não chamou /api/immich/cancel');
+
+    // "Sem ganho": reanalisar só esses vídeos com um VMAF menor
+    state.runState = 'idle';
+    state.activePhase = null;
+    state.pauseRequested = false;
+    state.noGain = true;
+    await sleep(1400);
+    const reanalyzeRow = analyzeCard.querySelector('.av1-im-reanalyze');
+    ok(reanalyzeRow && !reanalyzeRow.hidden, 'controle de reanálise sem ganho deveria aparecer');
+    const reanalyzeInput = reanalyzeRow.querySelector('.av1-im-reanalyze-input');
+    eq(reanalyzeInput.value, '95', 'VMAF menor sugerido (97 - 2)');
+    const reanalyzeBtn = reanalyzeRow.querySelector('.av1-im-reanalyze-btn');
+    ok(reanalyzeBtn && !reanalyzeBtn.disabled, 'botão de reanálise sem ganho deveria estar ativo');
+    reanalyzeBtn.dispatchEvent(new harness.window.Event('click'));
+    await sleep(150);
+    const reanalyzeCall = state.calls.filter((c) => c.path === '/api/immich/start').pop();
+    eq(reanalyzeCall.body, { phase: 'analyze', reanalyze: false, reanalyzeNoGain: true, vmafTarget: 95 });
 
     // voltar para o conversor devolve o rodapé do conversor
     harness.buttonByText('Conversor').dispatchEvent(new harness.window.Event('click'));
