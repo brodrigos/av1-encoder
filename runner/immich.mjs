@@ -740,14 +740,42 @@ export function createImmichManager({
   };
 
   /**
+   * Fila aproximada da fase quando a sessão não tem `phaseRun` (sessões
+   * antigas, criadas antes do donut): usa os status das tarefas. Serve para
+   * mostrar o donut numa fase pausada logo depois de atualizar o app.
+   */
+  function fallbackPhaseIds(phase) {
+    const tasks = session.assets.filter((task) => task && !task.missing);
+    if (phase === 'analyze') {
+      return tasks
+        .filter((task) => ['pending', 'analyzing', 'analyzed', 'no-gain', 'skipped', 'converting', 'verified', 'replacing', 'replaced'].includes(task.status)
+          || (task.status === 'failed' && task.failedPhase === 'analyze'))
+        .map((task) => task.id);
+    }
+    if (phase === 'convert') {
+      return tasks
+        .filter((task) => ['analyzed', 'converting', 'verified', 'replacing', 'replaced'].includes(task.status)
+          || (task.status === 'failed' && task.failedPhase === 'convert'))
+        .map((task) => task.id);
+    }
+    return tasks
+      .filter((task) => ['verified', 'replacing', 'replaced'].includes(task.status)
+        || (task.status === 'failed' && task.failedPhase === 'replace'))
+      .map((task) => task.id);
+  }
+
+  /**
    * Progresso da etapa atual (ou da última etapa executada): usa a fila da
    * fase (`session.phaseRun`), conta as tarefas concluídas e soma o andamento
-   * dos arquivos em execução. Devolve null quando nenhuma fase rodou ainda.
+   * dos arquivos em execução. Sem fila salva e com fase ativa (pausada), cai
+   * no cálculo pelos status. Devolve null quando nenhuma fase rodou ainda.
    */
   function phaseProgress() {
     const pr = session.phaseRun;
-    const phase = pr?.phase || session.activePhase || null;
-    const ids = Array.isArray(pr?.ids) ? pr.ids : [];
+    const phase = session.activePhase || pr?.phase || null;
+    const ids = Array.isArray(pr?.ids) && pr.ids.length
+      ? pr.ids
+      : (session.activePhase ? fallbackPhaseIds(session.activePhase) : []);
     if (!phase || !ids.length) return null;
     const isDone = PHASE_DONE[phase];
     let done = 0;

@@ -926,6 +926,24 @@ await test('progresso da etapa: fila da fase, concluídos e andamento por arquiv
     eq(session.progress, { phase: 'convert', percent: 50, done: 2, total: 4, active: 0, finished: false });
     const cancelled = await manager.cancel();
     eq(cancelled.progress, null, 'cancelar limpa o progresso da etapa');
+
+    // Sessão antiga (sem phaseRun) pausada: o donut usa os status das tarefas.
+    await writeFile(join(dataDir, 'immich', 'session.json'), JSON.stringify({
+      version: 1,
+      runState: 'paused',
+      activePhase: 'convert',
+      assets: [
+        { ...base, id: 'q1', status: 'verified', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'q2', status: 'verified', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'q3', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+        { ...base, id: 'q4', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+      ],
+    }));
+    const legacy = createImmichManager({ dataDir, encoderPath: AB_AV1, ffmpegPath: FFMPEG, ffprobePath: FFPROBE });
+    await legacy.init();
+    const legacySession = await legacy.session();
+    eq(legacySession.progress, { phase: 'convert', percent: 50, done: 2, total: 4, active: 0, finished: false },
+      'sessão antiga pausada ainda deveria mostrar o donut');
   } finally {
     await cleanup(dataDir);
   }

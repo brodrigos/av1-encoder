@@ -663,6 +663,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     state.pauseRequested = false;
     state.scanned = true;
     await sleep(1400);
+    ok(!donutBox.hidden && donutBox.textContent.includes('pausada'), `donut deveria aparecer pausado: ${donutBox.textContent}`);
     const resumeBtn = Array.from(harness.footer.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Retomar');
     ok(resumeBtn && !resumeBtn.hidden, 'botão Retomar deveria aparecer pausado');
     resumeBtn.dispatchEvent(new harness.window.Event('click'));

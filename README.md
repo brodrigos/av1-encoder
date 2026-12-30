@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.7.0-x86_64.AppImage
-./Codificador_AV1-1.7.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.7.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.7.1-x86_64.AppImage
+./Codificador_AV1-1.7.1-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.7.1-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -258,7 +258,9 @@ alvo das opções. Na listagem, o nome do arquivo é um link que abre o vídeo n
 Immich (`/photos/<id>`). Ao lado do texto de apresentação, um **donut** mostra
 em que porcentagem está a etapa em andamento (ou a última executada), com a
 contagem de vídeos concluídos; ele usa a fila da fase (salva na sessão) e soma
-o andamento dos arquivos em execução.
+o andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
+percentual é calculado pelos status das tarefas — o donut aparece mesmo
+pausado.
 
 ### Relatório
 
