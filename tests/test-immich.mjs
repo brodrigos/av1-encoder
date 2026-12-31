@@ -35,7 +35,7 @@ const {
 } = await import('../runner/immich-client.mjs');
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
-  effectiveVmafTarget, planNoGainReanalysis,
+  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -716,6 +716,24 @@ await test('config: chave nunca é devolvida, vazia mantém a salva, backup dent
     eq(initial.options.encoder, 'libsvtav1');
     eq(initial.options.concurrency, 1);
     eq(initial.options.minSavingsPercent, 5);
+    eq(initial.options.lowPriority, true, 'baixa prioridade deveria vir ligada');
+
+    const low = await manager.saveConfig({ options: { lowPriority: false } });
+    eq(low.options.lowPriority, false);
+    const lowBack = await manager.saveConfig({ options: { minVmaf: 97 } });
+    eq(lowBack.options.lowPriority, false, 'opções não enviadas permanecem (lowPriority)');
+    await manager.saveConfig({ options: { lowPriority: true } });
+
+    // comando com prioridade baixa: ionice idle + nice 19 no Linux
+    const fakeFind = (name) => ({ nice: '/usr/bin/nice', ionice: '/usr/bin/ionice' }[name] || null);
+    eq(lowPriorityCommand('/bin/ab-av1', ['encode', '-i', 'a.mp4'], { platform: 'linux', find: fakeFind }),
+      { cmd: '/usr/bin/ionice', args: ['-c', '3', '/usr/bin/nice', '-n', '19', '/bin/ab-av1', 'encode', '-i', 'a.mp4'] });
+    eq(lowPriorityCommand('/bin/ab-av1', ['encode'], { platform: 'linux', find: (name) => (name === 'nice' ? '/usr/bin/nice' : null) }),
+      { cmd: '/usr/bin/nice', args: ['-n', '19', '/bin/ab-av1', 'encode'] });
+    eq(lowPriorityCommand('/bin/ab-av1', ['encode'], { platform: 'linux', find: () => null }),
+      { cmd: '/bin/ab-av1', args: ['encode'] }, 'sem nice/ionice roda normal');
+    eq(lowPriorityCommand('ab-av1', ['encode'], { platform: 'win32', find: fakeFind }),
+      { cmd: 'ab-av1', args: ['encode'] }, 'fora do Linux não muda o comando');
 
     const saved = await manager.saveConfig({
       serverUrl: `${fake.baseUrl}/`,

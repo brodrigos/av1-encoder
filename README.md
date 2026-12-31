@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.7.1-x86_64.AppImage
-./Codificador_AV1-1.7.1-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.7.1-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.8.0-x86_64.AppImage
+./Codificador_AV1-1.8.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.8.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -259,6 +259,16 @@ Immich (`/photos/<id>`). Ao lado do texto de apresentação, um **donut** mostra
 em que porcentagem está a etapa em andamento (ou a última executada), com a
 contagem de vídeos concluídos; ele usa a fila da fase (salva na sessão) e soma
 o andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
+percentual é calculado pelos status das tarefas — o donut aparece mesmo
+pausado.
+
+**Baixa prioridade (segundo plano)**: opção da aba Immich, ligada por padrão.
+No Linux, `ab-av1`, `ffmpeg` e `ffprobe` rodam com `nice -n 19` (CPU só com
+sobra) e `ionice -c 3` (disco só com sobra); os processos filhos herdam as
+duas prioridades. Assim dá para jogar ou usar o PC normalmente enquanto
+codifica: o jogo passa na frente, e com o PC parado a codificação usa a
+máquina inteira. Fechar a janela do painel não para o serviço nem a fase —
+para parar use Pausar/Cancelar ou "Encerrar serviço". Em sessões antigas, sem a fila salva, o
 percentual é calculado pelos status das tarefas — o donut aparece mesmo
 pausado.
 

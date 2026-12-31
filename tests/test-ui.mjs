@@ -610,6 +610,9 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(values.includes('D:\\av1\\work'), 'pasta de trabalho não preenchida');
     ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
     ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
+    const prioritySwitch = panel.querySelector('.av1-im-priority input[type="checkbox"]');
+    ok(prioritySwitch && prioritySwitch.checked, 'opção de baixa prioridade deveria vir ligada');
+    ok(panel.textContent.includes('Baixa prioridade'), 'rótulo da baixa prioridade ausente');
 
     // donut de progresso começa escondido (nenhuma fase rodou)
     const donutBox = panel.querySelector('.av1-im-progress');
@@ -619,6 +622,8 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     // listar vídeos: salva config e chama /api/immich/scan
     harness.buttonByText('Listar vídeos do Immich').dispatchEvent(new harness.window.Event('click'));
     await sleep(150);
+    const configCall = state.calls.find((c) => c.path === '/api/immich/config');
+    ok(configCall && configCall.body.options.lowPriority === true, 'salvar deveria enviar lowPriority=true');
     ok(state.calls.some((c) => c.path === '/api/immich/config'), 'listar deveria salvar a configuração antes');
     ok(state.calls.some((c) => c.path === '/api/immich/scan'), 'listar deveria chamar /api/immich/scan');
     const rows = panel.querySelectorAll('.av1-im-table tbody tr');

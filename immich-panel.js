@@ -175,6 +175,11 @@
     ui.sampleDuration = tk.textField({ label: 'Duração da amostra (opcional)', value: '', placeholder: 'Ex.: 5s', hint: 'Vazio = padrão do ab-av1.' });
     ui.samples.node.classList.add('av1-col');
     ui.sampleDuration.input.classList.add('av1-col');
+    ui.lowPriority = tk.makeSwitch({
+      title: 'Baixa prioridade (segundo plano)',
+      help: 'No Linux, codifica com prioridade mínima de CPU (nice 19) e de disco (ionice idle): o jogo e o uso normal do PC passam na frente. Com o PC parado, usa a máquina inteira.',
+      checked: true,
+    });
 
     ui.pixFormat = tk.textField({ label: 'Formato de pixel (opcional)', value: '', placeholder: 'ex.: yuv420p10le' });
     ui.keyint = tk.numberField({ label: 'Keyint (opcional)', value: '', min: 1, max: 10000, step: 1 });
@@ -205,6 +210,7 @@
         ui.minVmaf.node, ui.encoder.node, ui.preset.node, ui.container.node,
         ui.concurrency.node, ui.minSavings.node, ui.samples.node, ui.sampleDuration.node,
       ]),
+      el('div', { class: 'av1-im-priority' }, [ui.lowPriority.node]),
       advanced,
     ]);
 
@@ -402,6 +408,7 @@
       if (Array.isArray(opts.svt) && opts.svt.length) ui.svt.input.value = opts.svt.join(', ');
       if (Array.isArray(opts.enc) && opts.enc.length) ui.enc.input.value = opts.enc.join(', ');
       if (opts.replaceStrategy) ui.replaceStrategy.select.value = opts.replaceStrategy;
+      ui.lowPriority.input.checked = opts.lowPriority !== false;
     }
 
     function readConfig() {
@@ -425,6 +432,7 @@
           svt: ui.svt.input.value.trim(),
           enc: ui.enc.input.value.trim(),
           replaceStrategy: ui.replaceStrategy.select.value,
+          lowPriority: Boolean(ui.lowPriority.input.checked),
           maxEncodedPercent: 100,
         },
       };

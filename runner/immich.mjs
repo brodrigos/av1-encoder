@@ -64,7 +64,43 @@ export const DEFAULT_OPTIONS = {
   concurrency: 1,
   minSavingsPercent: 5,
   replaceStrategy: 'auto',
+  // Segundo plano: prioridade mínima de CPU/disco no Linux (jogo na frente).
+  lowPriority: true,
 };
+
+const HOST_TOOL_DIRS = ['/usr/bin', '/bin', '/usr/local/bin'];
+
+function findHostTool(name) {
+  for (const dir of HOST_TOOL_DIRS) {
+    const candidate = join(dir, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Comando com prioridade mais baixa no Linux: `ionice -c 3` (disco só com
+ * sobra) e `nice -n 19` (CPU só com sobra). Os filhos (ffmpeg do ab-av1)
+ * herdam as duas prioridades. Sem nice/ionice no sistema, roda normal;
+ * fora do Linux não muda nada.
+ */
+export function lowPriorityCommand(bin, args, { platform = process.platform, find = findHostTool } = {}) {
+  if (platform !== 'linux') return { cmd: bin, args };
+  const nice = find('nice');
+  const ionice = find('ionice');
+  if (!nice && !ionice) return { cmd: bin, args };
+  let cmd = bin;
+  let out = [...args];
+  if (nice) {
+    out = ['-n', '19', cmd, ...out];
+    cmd = nice;
+  }
+  if (ionice) {
+    out = ['-c', '3', cmd, ...out];
+    cmd = ionice;
+  }
+  return { cmd, args: out };
+}
 
 const PRESET_LIMITS = {
   libsvtav1: [0, 13],
@@ -239,6 +275,7 @@ function sanitizeOptions(input = {}, base = DEFAULT_OPTIONS) {
     replaceStrategy: ['auto', 'replace', 'copy'].includes(source.replaceStrategy)
       ? source.replaceStrategy
       : 'auto',
+    lowPriority: source.lowPriority !== false,
   };
 }
 
@@ -1021,7 +1058,10 @@ export function createImmichManager({
       }
       let child;
       try {
-        child = spawn(bin, args, {
+        const launch = config.options.lowPriority === false
+          ? { cmd: bin, args }
+          : lowPriorityCommand(bin, args);
+        child = spawn(launch.cmd, launch.args, {
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
           ...(cwd ? { cwd } : {}),
