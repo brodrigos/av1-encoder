@@ -1336,7 +1336,7 @@ export function createImmichManager({
         vmaf: state.vmaf,
         estimatedBytes: predicted,
         analyzedChecksum: checksumToBase64(checksum),
-        analysis: { crf: state.crf, vmaf: state.vmaf, vmafTarget, predictedBytes: predicted, predictedSavedPercent, at: nowIso() },
+        analysis: { crf: state.crf, vmaf: state.vmaf, vmafTarget: targetVmaf, predictedBytes: predicted, predictedSavedPercent, at: nowIso() },
         progress: null,
         updatedAt: nowIso(),
       });

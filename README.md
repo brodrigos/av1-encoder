@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.10.2-x86_64.AppImage
-./Codificador_AV1-1.10.2-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.10.2-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.10.3-x86_64.AppImage
+./Codificador_AV1-1.10.3-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.10.3-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
