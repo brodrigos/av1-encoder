@@ -463,7 +463,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     total: 0, totalBytes: 0, counts: emptyCounts, analyzedCount: 0, convertedCount: 0, replacedCount: 0,
     predictedInputBytes: 0, predictedOutputBytes: 0, predictedSavedBytes: 0, predictedSavedPercent: null,
     confirmedInputBytes: 0, confirmedOutputBytes: 0, confirmedSavedBytes: 0, confirmedSavedPercent: null,
-    replacedSavedBytes: 0, avgVmaf: null, avgCrf: null,
+    replacedSavedBytes: 0, avgVmaf: null, avgCrf: null, noGainReasons: [],
   };
   const asset = {
     id: 'a1', name: 'Ferias.mp4', size: 1000, durationMs: 3000, status: 'pending', failedPhase: null,
@@ -482,6 +482,9 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     total: 1,
     totalBytes: 1000,
     counts: { ...emptyCounts, 'no-gain': 1 },
+    noGainReasons: [
+      { key: 'predicted-savings', label: 'Economia prevista abaixo do mínimo', advice: 'amostras', hint: 'Teste mais amostras.', count: 1 },
+    ],
   };
   const makeSession = () => ({
     runState: state.runState,
@@ -516,7 +519,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     }
     if (url.includes('/api/immich/session')) return jsonResponse(makeSession());
     if (url.includes('/api/immich/assets')) {
-      const current = state.noGain ? { ...asset, status: 'no-gain', reason: 'sem ganho' } : asset;
+      const current = state.noGain ? { ...asset, status: 'no-gain', reason: 'Economia prevista de 4.2% abaixo do mínimo (5%).' } : asset;
       return jsonResponse({
         total: state.scanned ? 1 : 0,
         filtered: state.scanned ? 1 : 0,
@@ -686,6 +689,12 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     await sleep(1400);
     const reanalyzeRow = analyzeCard.querySelector('.av1-im-reanalyze');
     ok(reanalyzeRow && !reanalyzeRow.hidden, 'controle de reanálise sem ganho deveria aparecer');
+    const breakdown = analyzeCard.querySelector('.av1-im-nogain-breakdown');
+    ok(breakdown && !breakdown.hidden, 'resumo dos motivos dos "Sem ganho" deveria aparecer');
+    ok(breakdown.textContent.includes('Motivos dos "Sem ganho" (1)'), breakdown.textContent);
+    ok(breakdown.textContent.includes('1× Economia prevista abaixo do mínimo'), breakdown.textContent);
+    ok(breakdown.textContent.includes('Ajuste: amostras'), breakdown.textContent);
+    ok(breakdown.querySelector('[data-kind="predicted-savings"] .av1-im-nogain-advice').title.includes('amostras'), 'dica deveria explicar o ajuste');
     const reanalyzeInput = reanalyzeRow.querySelector('.av1-im-reanalyze-input');
     eq(reanalyzeInput.value, '95', 'VMAF menor sugerido (97 - 2)');
     const reanalyzeBtn = reanalyzeRow.querySelector('.av1-im-reanalyze-btn');

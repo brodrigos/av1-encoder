@@ -511,6 +511,33 @@ await test('resumo e relatório do Immich (economia prevista, confirmada e subst
   ok(csv.includes('novo-c'));
 });
 
+await test('resumo "Sem ganho": motivos agrupados por tipo e ajuste sugerido', async () => {
+  eq(C.immichNoGainKind('Não há CRF que atinja VMAF 97 e fique menor que o original.'), 'no-crf');
+  eq(C.immichNoGainKind('A previsão (2.1 GB) não é menor que o original (2.0 GB).'), 'predicted-bigger');
+  eq(C.immichNoGainKind('Economia prevista de 4.2% abaixo do mínimo (5%).'), 'predicted-savings');
+  eq(C.immichNoGainKind('O arquivo convertido (1.1 GB) não ficou menor que o original (1.0 GB).'), 'converted-bigger');
+  eq(C.immichNoGainKind('Economia de 2.0% abaixo do mínimo (5%).'), 'converted-savings');
+  eq(C.immichNoGainKind('sem ganho'), 'other');
+  eq(C.immichNoGainKind(null), 'other');
+
+  const assets = [
+    { id: '1', status: 'no-gain', reason: 'Não há CRF que atinja VMAF 97 e fique menor que o original.' },
+    { id: '2', status: 'no-gain', reason: 'Não há CRF que atinja VMAF 97 e fique menor que o original.' },
+    { id: '3', status: 'no-gain', reason: 'Economia prevista de 4.2% abaixo do mínimo (5%).' },
+    { id: '4', status: 'no-gain', reason: 'O arquivo convertido (10) não ficou menor que o original (9).' },
+    { id: '5', status: 'analyzed', reason: 'texto qualquer' },
+  ];
+  const summary = C.immichSummary(assets);
+  eq(
+    summary.noGainReasons.map((g) => `${g.key}:${g.count}:${g.advice}`),
+    ['no-crf:2:vmaf', 'predicted-savings:1:amostras', 'converted-bigger:1:vmaf'],
+    'deveria agrupar por tipo, com o ajuste sugerido',
+  );
+  eq(summary.noGainReasons.reduce((n, g) => n + g.count, 0), 4);
+  ok(summary.noGainReasons.every((g) => g.label && g.hint), 'cada grupo precisa de rótulo e dica');
+  eq(C.immichSummary([]).noGainReasons, []);
+});
+
 /* ==================================================================== */
 /* 2. Cliente HTTP contra o Immich falso                                */
 /* ==================================================================== */

@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.10.3-x86_64.AppImage
-./Codificador_AV1-1.10.3-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.10.3-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.10.4-x86_64.AppImage
+./Codificador_AV1-1.10.4-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.10.4-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -254,7 +254,12 @@ redefine a análise de quem mudou no Immich (checksum ou tamanho).
 "Sem ganho", com um VMAF alvo menor escolhido na hora (precisa ser menor que
 o alvo usado na análise do vídeo). O valor fica gravado em cada vídeo e é o
 que a conversão usa para conferir o VMAF; **Reanalisar todos** volta ao VMAF
-alvo das opções. Na listagem, o nome do arquivo é um link que abre o vídeo no
+alvo das opções. Logo abaixo aparece um resumo dos motivos dos "Sem ganho"
+agrupados por tipo (CRF não achado para o VMAF alvo, previsão maior que o
+original, economia prevista abaixo do mínimo, arquivo convertido não menor,
+economia real abaixo do mínimo, outro), com o ajuste sugerido em cada grupo:
+**Ajuste: amostras** (estimativa da análise) ou **Ajuste: VMAF alvo**
+(qualidade/ganho real). Na listagem, o nome do arquivo é um link que abre o vídeo no
 Immich (`/photos/<id>`). Ao lado do texto de apresentação, um **donut** mostra
 em que porcentagem está a etapa em andamento (ou a última executada), com a
 contagem de vídeos concluídos; o total é a base inteira que participa da fase

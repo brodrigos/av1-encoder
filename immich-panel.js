@@ -241,6 +241,7 @@
       let noGainRow = null;
       let noGainInput = null;
       let noGainBtn = null;
+      let noGainBreakdown = null;
       if (phase === 'analyze') {
         extraBtn.append(el('span', { text: 'Reanalisar todos' }));
         extraBtn.addEventListener('click', () => startPhase('analyze', { reanalyze: true }));
@@ -265,6 +266,7 @@
           noGainInput,
           noGainBtn,
         ]);
+        noGainBreakdown = el('div', { class: 'av1-im-nogain-breakdown', hidden: true });
       } else {
         extraBtn.append(el('span', { text: 'Reenfileirar falhas' }));
         extraBtn.addEventListener('click', () => retryFailed(phase));
@@ -274,10 +276,11 @@
         el('p', { class: 'av1-phase-desc', text: info.desc }),
         note,
         noGainRow,
+        noGainBreakdown,
         el('div', { class: 'av1-phase-foot' }, [startBtn, extraBtn]),
         count,
       ]);
-      phaseNodes[phase] = { card, count, note, startBtn, extraBtn, noGainRow, noGainInput, noGainBtn };
+      phaseNodes[phase] = { card, count, note, startBtn, extraBtn, noGainRow, noGainInput, noGainBtn, noGainBreakdown };
       phasesBox.append(card);
     }
 
@@ -742,6 +745,12 @@
       scanStatus.dataset.kind = c.failed ? 'warning' : s.total ? 'ok' : '';
     }
 
+    const NO_GAIN_ADVICE = {
+      amostras: 'Ajuste: amostras',
+      vmaf: 'Ajuste: VMAF alvo',
+      revisar: 'Ajuste: revisar o motivo',
+    };
+
     function renderPhases(session) {
       const c = session.summary.counts;
       const idle = session.runState === 'idle';
@@ -763,6 +772,31 @@
         a.noGainInput.disabled = !idle || noGain === 0;
         a.noGainBtn.disabled = !idle || noGain === 0;
         a.noGainBtn.firstElementChild.textContent = `Reanalisar sem ganho (VMAF ${a.noGainInput.value || suggested})`;
+      }
+      if (a.noGainBreakdown) {
+        const noGain = c['no-gain'] || 0;
+        const groups = Array.isArray(session.summary.noGainReasons) ? session.summary.noGainReasons : [];
+        a.noGainBreakdown.hidden = noGain === 0 || groups.length === 0;
+        a.noGainBreakdown.textContent = '';
+        if (!a.noGainBreakdown.hidden) {
+          a.noGainBreakdown.append(el('span', {
+            class: 'av1-im-nogain-title',
+            text: `Motivos dos "Sem ganho" (${noGain}):`,
+          }));
+          const list = el('ul', { class: 'av1-im-nogain-list' });
+          for (const group of groups) {
+            list.append(el('li', { 'data-kind': group.key || 'other' }, [
+              el('span', { class: 'av1-im-nogain-count', text: `${group.count}× ${group.label || group.key}` }),
+              el('span', {
+                class: 'av1-im-nogain-advice',
+                'data-advice': group.advice || 'revisar',
+                text: NO_GAIN_ADVICE[group.advice] || NO_GAIN_ADVICE.revisar,
+                title: group.hint || '',
+              }),
+            ]));
+          }
+          a.noGainBreakdown.append(list);
+        }
       }
 
       // Conversão
