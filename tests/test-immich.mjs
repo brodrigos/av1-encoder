@@ -35,7 +35,7 @@ const {
 } = await import('../runner/immich-client.mjs');
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
-  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand, threadLimitArgs,
+  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand, threadLimitArgs, effectiveThreadLimit,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -718,6 +718,14 @@ await test('config: chave nunca é devolvida, vazia mantém a salva, backup dent
     eq(initial.options.minSavingsPercent, 5);
     eq(initial.options.lowPriority, true, 'baixa prioridade deveria vir ligada');
     eq(initial.options.maxThreads, 0, 'limite de threads padrão é automático (0)');
+
+    // limite só com o PC em uso: ocioso = 0 (full), em uso = configurado ou metade (1–4)
+    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: false, cpuCount: 8 }), 0, 'PC ocioso → máquina inteira');
+    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 8 }), 4, 'PC em uso, automático → metade dos núcleos (8 → 4)');
+    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 2 }), 1, 'mínimo 1 thread');
+    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 32 }), 4, 'automático no máximo 4');
+    eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: true, cpuCount: 8 }), 2, 'valor configurado vale quando em uso');
+    eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: false, cpuCount: 8 }), 0, 'valor configurado não limita com o PC ocioso');
 
     // limite de threads: --svt lp=N e --vmaf n_threads=N; respeita lp do usuário
     eq(threadLimitArgs(['crf-search', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 4 }, { vmaf: true }),

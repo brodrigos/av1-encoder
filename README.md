@@ -265,7 +265,7 @@ andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
 percentual é calculado pelos status das tarefas — o donut aparece mesmo
 pausado.
 
-**Limite de threads**: campo "Limite de threads (0 = automático)" na aba Immich. Com um valor (ex.: 2–4), a análise roda o SVT-AV1 com `lp=N` e o VMAF com `n_threads=N` (menos CPU e muito menos RAM: o libvmaf aloca buffers por thread); a verificação pós-conversão também usa `n_threads=N`. Vale para os próximos arquivos: pause e retome a fase para aplicar, sem perder o andamento.
+**Limite de threads com o PC em uso**: campo "Limite de threads com o PC em uso (0 = automático)" na aba Immich. No Linux, o serviço mede a cada 2 s a CPU usada por processos que não são dele: enquanto o PC está em uso (jogo etc.), a análise roda o SVT-AV1 com `lp=N` e o VMAF com `n_threads=N` (0 = metade dos núcleos, até 4; menos CPU e muito menos RAM: o libvmaf aloca buffers por thread), e a conversão/verificação usam o mesmo limite. Quando o PC fica ocioso (uso de fora ≤ 4% por 3 amostras), o limite é retirado e tudo volta a usar todos os núcleos. Na análise em andamento, o arquivo atual recomeça (o original já baixado é reaproveitado) quando o limite muda; não perde o andamento dos já analisados.
 
 **Baixa prioridade (segundo plano)**: opção das abas Conversor e Immich, ligada por padrão nas duas.
 No Linux, `ab-av1`, `ffmpeg` e `ffprobe` rodam com `nice -n 19` (CPU só com

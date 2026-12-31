@@ -613,7 +613,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(values.includes('D:\\av1\\work'), 'pasta de trabalho não preenchida');
     ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
     ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
-    ok(panel.textContent.includes('Limite de threads'), 'rótulo do limite de threads ausente');
+    ok(panel.textContent.includes('Limite de threads com o PC em uso'), 'rótulo do limite de threads ausente');
     ok(values.includes('0'), 'limite de threads padrão 0 não preenchido');
     const prioritySwitch = panel.querySelector('.av1-im-priority input[type="checkbox"]');
     ok(prioritySwitch && prioritySwitch.checked, 'opção de baixa prioridade deveria vir ligada');
