@@ -255,6 +255,9 @@ await test('runner online: escaneia, lista e inicia o job', async () => {
   eq(state.posted.options.mode, 'encode');
   eq(state.posted.options.preset, 8);
   eq(state.posted.options.container, 'mkv');
+  eq(state.posted.options.lowPriority, true, 'Conversor deveria enviar lowPriority=true');
+  ok(Array.from(harness.body.querySelectorAll('.av1-switch, .switch, label')).some((n) => n.textContent.includes('Baixa prioridade (segundo plano)')),
+    'switch de baixa prioridade deveria existir no Conversor');
 
   ok(harness.body.textContent.includes('Analisando'), 'status do job não apareceu');
   ok(harness.body.querySelector('.av1-progress-fill').style.width !== '');

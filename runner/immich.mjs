@@ -21,6 +21,7 @@
  */
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
+import { lowPriorityCommand } from './priority.mjs';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import {
   appendFile, mkdir, readFile, rename, rm, stat, utimes, writeFile,
@@ -42,6 +43,7 @@ const LOG_RING = 4000;
 const LOG_FILE_LIMIT = 20000;
 const STDOUT_LIMIT = 2 * 1024 * 1024;
 
+export { lowPriorityCommand };
 export const PHASE_LABEL = { analyze: 'Análise', convert: 'Conversão', replace: 'Substituição' };
 const IN_PROGRESS = { analyze: 'analyzing', convert: 'converting', replace: 'replacing' };
 const BACK_TO_QUEUE = { analyze: 'pending', convert: 'analyzed', replace: 'verified' };
@@ -68,39 +70,6 @@ export const DEFAULT_OPTIONS = {
   lowPriority: true,
 };
 
-const HOST_TOOL_DIRS = ['/usr/bin', '/bin', '/usr/local/bin'];
-
-function findHostTool(name) {
-  for (const dir of HOST_TOOL_DIRS) {
-    const candidate = join(dir, name);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-/**
- * Comando com prioridade mais baixa no Linux: `ionice -c 3` (disco só com
- * sobra) e `nice -n 19` (CPU só com sobra). Os filhos (ffmpeg do ab-av1)
- * herdam as duas prioridades. Sem nice/ionice no sistema, roda normal;
- * fora do Linux não muda nada.
- */
-export function lowPriorityCommand(bin, args, { platform = process.platform, find = findHostTool } = {}) {
-  if (platform !== 'linux') return { cmd: bin, args };
-  const nice = find('nice');
-  const ionice = find('ionice');
-  if (!nice && !ionice) return { cmd: bin, args };
-  let cmd = bin;
-  let out = [...args];
-  if (nice) {
-    out = ['-n', '19', cmd, ...out];
-    cmd = nice;
-  }
-  if (ionice) {
-    out = ['-c', '3', cmd, ...out];
-    cmd = ionice;
-  }
-  return { cmd, args: out };
-}
 
 const PRESET_LIMITS = {
   libsvtav1: [0, 13],

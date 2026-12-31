@@ -123,7 +123,9 @@ test('sanitizeOptions aplica padrões', () => {
   eq(options.outputSuffix, '_av1');
   eq(options.audio, 'copy');
   eq(options.preserveMetadata, true);
+  eq(options.lowPriority, true, 'baixa prioridade deveria vir ligada');
   eq(C.sanitizeOptions({ preserveMetadata: false }).options.preserveMetadata, false);
+  eq(C.sanitizeOptions({ lowPriority: false }).options.lowPriority, false);
   eq(warnings.length, 0);
 });
 

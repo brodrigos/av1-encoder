@@ -621,6 +621,11 @@
     const videoOnly = makeSwitch({ title: 'Somente vídeo', help: 'Descarta todas as outras faixas.', checked: Boolean(saved.videoOnly) });
     const thorough = makeSwitch({ title: 'Busca minuciosa (--thorough)', help: 'Mais amostras de CRF; mais lento e mais preciso.', checked: Boolean(saved.thorough) });
     const cache = makeSwitch({ title: 'Cache de amostras', help: 'Reaproveita amostras entre execuções. Desligue só para medir do zero.', checked: saved.cache !== false });
+    const lowPriority = makeSwitch({
+      title: 'Baixa prioridade (segundo plano)',
+      help: 'No Linux, codifica com prioridade mínima de CPU (nice 19) e de disco (ionice idle): o jogo e o uso normal do PC passam na frente. Com o PC parado, usa a máquina inteira.',
+      checked: saved.lowPriority !== false,
+    });
 
     const samples = textField({ label: 'Amostras', value: saved.samples ?? '', placeholder: 'auto', hint: 'Nº de trechos analisados. Mais = mais preciso.' });
     const sampleDuration = textField({ label: 'Duração da amostra', value: saved.sampleDuration ?? '', placeholder: '20s', hint: 'Ex.: 20s ou 0:20.' });
@@ -664,7 +669,7 @@
         presetValue,
         presetHint,
       ]),
-      el('div', { class: 'switch-grid' }, [preserveMetadata.node, skipExisting.node, overwrite.node, organize.node, downmix.node, videoOnly.node]),
+      el('div', { class: 'switch-grid' }, [preserveMetadata.node, skipExisting.node, overwrite.node, organize.node, downmix.node, videoOnly.node, lowPriority.node]),
       advanced,
       previewBox,
     ]);
@@ -684,6 +689,7 @@
       organizeInput: organize.input,
       downmixInput: downmix.input,
       videoOnlyInput: videoOnly.input,
+      lowPriorityInput: lowPriority.input,
       thoroughInput: thorough.input,
       cacheInput: cache.input,
       samplesInput: samples.input,
@@ -753,6 +759,7 @@
       overwrite: ui.overwriteInput.checked,
       preserveMetadata: ui.preserveMetadataInput.checked,
       skipExisting: ui.skipExistingInput.checked,
+      lowPriority: ui.lowPriorityInput.checked,
       recursive: ui.recursiveInput?.checked !== false,
     });
   }
