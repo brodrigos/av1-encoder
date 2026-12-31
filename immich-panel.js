@@ -171,16 +171,10 @@
     });
     ui.concurrency = tk.numberField({ label: 'Paralelismo', value: 1, min: 1, max: 8, step: 1, hint: 'Arquivos processados ao mesmo tempo nesta máquina (1–8).' });
     ui.minSavings = tk.numberField({ label: 'Economia mínima (%)', value: 5, min: 0, max: 95, step: 1, hint: 'Abaixo disso o vídeo é marcado como "Sem ganho".' });
-    ui.maxThreads = tk.numberField({ label: 'Limite de threads com o PC em uso (0 = automático)', value: 0, min: 0, max: 64, step: 1,       hint: 'No Linux: enquanto você usa o PC (fora do app: ≥ 30% da CPU, RAM livre < 10% ou swap ≥ 50% usada), limita SVT-AV1 e VMAF a N threads para reduzir CPU e RAM (0 = metade dos núcleos, até 4). Quando o PC fica ocioso, volta a usar todos os núcleos. Na análise, o arquivo atual só recomeça ao mudar o limite (máx. 2 vezes por arquivo, 1 por minuto).' });
     ui.samples = tk.numberField({ label: 'Amostras (opcional)', value: '', min: 1, max: 100, step: 1, hint: 'Quantas amostras o ab-av1 testa na análise. Vazio = padrão do ab-av1.' });
     ui.sampleDuration = tk.textField({ label: 'Duração da amostra (opcional)', value: '', placeholder: 'Ex.: 5s', hint: 'Vazio = padrão do ab-av1.' });
     ui.samples.node.classList.add('av1-col');
     ui.sampleDuration.input.classList.add('av1-col');
-    ui.lowPriority = tk.makeSwitch({
-      title: 'Baixa prioridade (segundo plano)',
-      help: 'No Linux, codifica com prioridade mínima de CPU (nice 19) e de disco (ionice idle): o jogo e o uso normal do PC passam na frente. Com o PC parado, usa a máquina inteira.',
-      checked: true,
-    });
 
     ui.pixFormat = tk.textField({ label: 'Formato de pixel (opcional)', value: '', placeholder: 'ex.: yuv420p10le' });
     ui.keyint = tk.numberField({ label: 'Keyint (opcional)', value: '', min: 1, max: 10000, step: 1 });
@@ -209,9 +203,8 @@
       el('h3', { class: 'section-title', text: 'Opções de codificação' }),
       el('div', { class: 'av1-grid av1-grid-4' }, [
         ui.minVmaf.node, ui.encoder.node, ui.preset.node, ui.container.node,
-        ui.concurrency.node, ui.minSavings.node, ui.maxThreads.node, ui.samples.node, ui.sampleDuration.node,
+        ui.concurrency.node, ui.minSavings.node, ui.samples.node, ui.sampleDuration.node,
       ]),
-      el('div', { class: 'av1-im-priority' }, [ui.lowPriority.node]),
       advanced,
     ]);
 
@@ -409,8 +402,6 @@
       if (Array.isArray(opts.svt) && opts.svt.length) ui.svt.input.value = opts.svt.join(', ');
       if (Array.isArray(opts.enc) && opts.enc.length) ui.enc.input.value = opts.enc.join(', ');
       if (opts.replaceStrategy) ui.replaceStrategy.select.value = opts.replaceStrategy;
-      ui.lowPriority.input.checked = opts.lowPriority !== false;
-      ui.maxThreads.input.value = String(opts.maxThreads ?? 0);
     }
 
     function readConfig() {
@@ -434,8 +425,6 @@
           svt: ui.svt.input.value.trim(),
           enc: ui.enc.input.value.trim(),
           replaceStrategy: ui.replaceStrategy.select.value,
-          lowPriority: Boolean(ui.lowPriority.input.checked),
-          maxThreads: Number(ui.maxThreads.input.value) || 0,
           maxEncodedPercent: 100,
         },
       };

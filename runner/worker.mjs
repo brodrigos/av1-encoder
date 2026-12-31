@@ -16,7 +16,6 @@
  */
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { lowPriorityCommand } from './priority.mjs';
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -685,10 +684,7 @@ export function createJobManager({
       }
       let child;
       try {
-        const launch = job.options?.lowPriority === false
-          ? { cmd: encoderPath, args }
-          : lowPriorityCommand(encoderPath, args);
-        child = spawn(launch.cmd, launch.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(encoderPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) {
         resolvePromise({ code: null, error: `Não foi possível executar "${encoderPath}": ${err.message}` });
         return;

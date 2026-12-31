@@ -255,9 +255,6 @@ await test('runner online: escaneia, lista e inicia o job', async () => {
   eq(state.posted.options.mode, 'encode');
   eq(state.posted.options.preset, 8);
   eq(state.posted.options.container, 'mkv');
-  eq(state.posted.options.lowPriority, true, 'Conversor deveria enviar lowPriority=true');
-  ok(Array.from(harness.body.querySelectorAll('.av1-switch, .switch, label')).some((n) => n.textContent.includes('Baixa prioridade (segundo plano)')),
-    'switch de baixa prioridade deveria existir no Conversor');
 
   ok(harness.body.textContent.includes('Analisando'), 'status do job não apareceu');
   ok(harness.body.querySelector('.av1-progress-fill').style.width !== '');
@@ -458,7 +455,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     config: {
       serverUrl: 'http://192.168.1.130:2283', apiKey: '', apiKeySet: true,
       workDir: 'D:\\av1\\work', backupDir: '',
-      options: { encoder: 'libsvtav1', preset: 8, minVmaf: 97, maxEncodedPercent: 100, samples: null, sampleDuration: null, pixFormat: null, keyint: null, svt: [], enc: [], vfilter: '', container: 'auto', concurrency: 1, minSavingsPercent: 5, replaceStrategy: 'auto', lowPriority: true, maxThreads: 0 },
+      options: { encoder: 'libsvtav1', preset: 8, minVmaf: 97, maxEncodedPercent: 100, samples: null, sampleDuration: null, pixFormat: null, keyint: null, svt: [], enc: [], vfilter: '', container: 'auto', concurrency: 1, minSavingsPercent: 5, replaceStrategy: 'auto' },
     },
   };
   const emptyCounts = { pending: 0, analyzing: 0, analyzed: 0, converting: 0, verified: 0, replacing: 0, replaced: 0, 'no-gain': 0, skipped: 0, failed: 0 };
@@ -613,11 +610,6 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(values.includes('D:\\av1\\work'), 'pasta de trabalho não preenchida');
     ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
     ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
-    ok(panel.textContent.includes('Limite de threads com o PC em uso'), 'rótulo do limite de threads ausente');
-    ok(values.includes('0'), 'limite de threads padrão 0 não preenchido');
-    const prioritySwitch = panel.querySelector('.av1-im-priority input[type="checkbox"]');
-    ok(prioritySwitch && prioritySwitch.checked, 'opção de baixa prioridade deveria vir ligada');
-    ok(panel.textContent.includes('Baixa prioridade'), 'rótulo da baixa prioridade ausente');
 
     // donut de progresso começa escondido (nenhuma fase rodou)
     const donutBox = panel.querySelector('.av1-im-progress');
@@ -627,8 +619,6 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     // listar vídeos: salva config e chama /api/immich/scan
     harness.buttonByText('Listar vídeos do Immich').dispatchEvent(new harness.window.Event('click'));
     await sleep(150);
-    const configCall = state.calls.find((c) => c.path === '/api/immich/config');
-    ok(configCall && configCall.body.options.lowPriority === true, 'salvar deveria enviar lowPriority=true');
     ok(state.calls.some((c) => c.path === '/api/immich/config'), 'listar deveria salvar a configuração antes');
     ok(state.calls.some((c) => c.path === '/api/immich/scan'), 'listar deveria chamar /api/immich/scan');
     const rows = panel.querySelectorAll('.av1-im-table tbody tr');

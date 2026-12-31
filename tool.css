@@ -22,7 +22,6 @@
 
 .av1-im-intro { display: flex; align-items: center; gap: 24px; }
 .av1-im-intro .av1-lede { flex: 1 1 auto; }
-.av1-im-priority { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 
 .av1-im-progress { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
 

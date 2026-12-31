@@ -21,8 +21,7 @@
  */
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { lowPriorityCommand } from './priority.mjs';
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import {
   appendFile, mkdir, readFile, rename, rm, stat, utimes, writeFile,
 } from 'node:fs/promises';
@@ -43,7 +42,6 @@ const LOG_RING = 4000;
 const LOG_FILE_LIMIT = 20000;
 const STDOUT_LIMIT = 2 * 1024 * 1024;
 
-export { lowPriorityCommand };
 export const PHASE_LABEL = { analyze: 'Análise', convert: 'Conversão', replace: 'Substituição' };
 const IN_PROGRESS = { analyze: 'analyzing', convert: 'converting', replace: 'replacing' };
 const BACK_TO_QUEUE = { analyze: 'pending', convert: 'analyzed', replace: 'verified' };
@@ -66,83 +64,7 @@ export const DEFAULT_OPTIONS = {
   concurrency: 1,
   minSavingsPercent: 5,
   replaceStrategy: 'auto',
-  // Segundo plano: prioridade mínima de CPU/disco no Linux (jogo na frente).
-  lowPriority: true,
-  // Limite de threads só quando o PC está em uso (jogo etc.); ocioso = full.
-  // 0 = automático (metade dos núcleos, até 4); >0 usa o valor informado.
-  maxThreads: 0,
 };
-
-/**
- * Limite de threads efetivo: 0 (sem limite, máquina inteira) quando o PC
- * está ocioso; quando está em uso, o valor configurado em `maxThreads` ou,
- * se 0, metade dos núcleos (1–4). Menos threads no SVT-AV1 e no VMAF = menos
- * CPU e menos RAM (o libvmaf aloca buffers por thread).
- */
-export function effectiveThreadLimit(options = {}, { busy = false, cpuCount = cpus().length } = {}) {
-  if (!busy) return 0;
-  const configured = Math.round(Number(options.maxThreads) || 0);
-  if (configured > 0) return configured;
-  return Math.max(1, Math.min(4, Math.floor(cpuCount / 2)));
-}
-
-/** Limiares da detecção automática de uso do PC e controle de reinícios. */
-export const LOAD_THRESHOLDS = {
-  // CPU de fora (fora da árvore do serviço), fração da máquina.
-  cpuBusy: 0.30,
-  cpuCalm: 0.10,
-  // RAM livre (MemAvailable / MemTotal) e swap usada.
-  memAvailLow: 0.10,
-  memAvailOk: 0.15,
-  swapUsedHigh: 0.5,
-  swapUsedOk: 0.3,
-  // Amostras de 2 s para entrar/sair do modo limitado (histerese).
-  enterSamples: 2,
-  exitSamples: 4,
-  // Reinício do arquivo em análise: no máximo 2 por arquivo e 1 por minuto.
-  maxRestartsPerFile: 2,
-  restartCooldownMs: 60000,
-};
-
-/**
- * Há pressão agora? CPU de fora ≥ 30%, RAM livre < 10% ou swap ≥ 50% usada.
- * Devolve o motivo ('cpu' | 'ram' | 'swap') ou null.
- */
-export function machinePressure({ cpuRatio = 0, mem = null } = {}, t = LOAD_THRESHOLDS) {
-  if (cpuRatio >= t.cpuBusy) return 'cpu';
-  if (mem) {
-    if (mem.availRatio < t.memAvailLow) return 'ram';
-    if (mem.swapTotal > 0 && mem.swapUsedRatio >= t.swapUsedHigh) return 'swap';
-  }
-  return null;
-}
-
-/** O PC está calmo o bastante para voltar ao máximo? */
-export function machineCalm({ cpuRatio = 0, mem = null } = {}, t = LOAD_THRESHOLDS) {
-  if (cpuRatio > t.cpuCalm) return false;
-  if (!mem) return true;
-  if (mem.availRatio < t.memAvailOk) return false;
-  if (mem.swapTotal > 0 && mem.swapUsedRatio > t.swapUsedOk) return false;
-  return true;
-}
-
-/**
- * Aplica o limite de threads às opções de ab-av1: no SVT-AV1 via `--svt
- * lp=N` (não sobrescreve um lp definido pelo usuário) e, para análise, no
- * VMAF via `--vmaf n_threads=N`. Menos threads = menos CPU e menos RAM
- * (o libvmaf aloca buffers por thread).
- */
-export function threadLimitArgs(args, options, { vmaf = false } = {}) {
-  const limit = Math.round(Number(options?.maxThreads) || 0);
-  if (!(limit > 0)) return args;
-  const out = [...args];
-  if (!options.encoder || options.encoder === 'libsvtav1') {
-    const hasLp = (options.svt || []).some((arg) => /^lp=/i.test(String(arg)));
-    if (!hasLp) out.push('--svt', `lp=${limit}`);
-  }
-  if (vmaf) out.push('--vmaf', `n_threads=${limit}`);
-  return out;
-}
 
 
 const PRESET_LIMITS = {
@@ -318,8 +240,6 @@ function sanitizeOptions(input = {}, base = DEFAULT_OPTIONS) {
     replaceStrategy: ['auto', 'replace', 'copy'].includes(source.replaceStrategy)
       ? source.replaceStrategy
       : 'auto',
-    lowPriority: source.lowPriority !== false,
-    maxThreads: Math.round(C.clamp(source.maxThreads, 0, 64, 0)),
   };
 }
 
@@ -431,15 +351,8 @@ export function createImmichManager({
     abort: false,
     pauseRequested: false,
     children: new Set(),
-    encoders: new Set(),
     active: new Map(),
-    analyzingLimit: undefined,
-    analyzeRestarts: 0,
-    lastAnalyzeRestart: 0,
   };
-  // Uso do PC (Linux): CPU de fora + RAM livre/swap; limita threads só
-  // enquanto o PC está em uso; ocioso volta ao máximo.
-  const load = { busy: false, timer: null, prev: null, high: 0, low: 0 };
 
   const saving = { busy: false, pending: false, timer: null };
 
@@ -1105,147 +1018,8 @@ export function createImmichManager({
     return run.controller?.signal;
   }
 
-  /** Limite de threads agora: só com o PC em uso (Linux); ocioso = 0 (full). */
-  function threadLimitNow() {
-    if (process.platform !== 'linux') return 0;
-    return effectiveThreadLimit(config.options, { busy: load.busy });
-  }
-
-  /** RAM livre e swap usada agora (/proc/meminfo), ou null se ilegível. */
-  function readMemory() {
-    try {
-      const text = readFileSync('/proc/meminfo', 'utf8');
-      const get = (key) => {
-        const m = text.match(new RegExp(`^${key}:\\s+(\\d+)`, 'm'));
-        return m ? Number(m[1]) : null;
-      };
-      const total = get('MemTotal');
-      const avail = get('MemAvailable');
-      if (!total || avail === null) return null;
-      const swapTotal = get('SwapTotal') || 0;
-      const swapFree = get('SwapFree') || 0;
-      return {
-        availRatio: avail / total,
-        swapTotal,
-        swapUsedRatio: swapTotal > 0 ? Math.max(0, swapTotal - swapFree) / swapTotal : 0,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  function setBusy(nowBusy, { ratio = 0, mem = null, reason = null } = {}) {
-    if (load.busy === nowBusy) return;
-    load.busy = nowBusy;
-    const limit = threadLimitNow();
-    if (nowBusy) {
-      const why = reason === 'ram'
-        ? `RAM livre ${Math.round((mem?.availRatio ?? 0) * 100)}%`
-        : reason === 'swap'
-          ? `swap ${Math.round((mem?.swapUsedRatio ?? 0) * 100)}% usada`
-          : `${Math.round(ratio * 100)}% da CPU em outros processos`;
-      log('info', `PC em uso (${why}): análise limitada a ${limit} thread(s). Volta ao máximo quando o PC ficar ocioso.`);
-    } else {
-      log('info', 'PC ocioso: análise volta a usar todos os núcleos.');
-    }
-    maybeRestartAnalysis();
-  }
-
-  /**
-   * Troca o limite da análise em andamento encerrando o ab-av1 atual para o
-   * mesmo arquivo recomeçar com o novo limite. Tem trava: só quando o limite
-   * efetivo mudou, no máximo 1 vez por minuto e 2 vezes por arquivo; depois
-   * disso o novo limite vale só a partir do próximo arquivo (sem reinícios
-   * em série). O original baixado é reaproveitado.
-   */
-  function maybeRestartAnalysis() {
-    if (run.phase !== 'analyze' || !run.loop || run.analyzingLimit === undefined) return;
-    const limit = threadLimitNow();
-    if (limit === run.analyzingLimit) return;
-    if (run.analyzeRestarts >= LOAD_THRESHOLDS.maxRestartsPerFile) return;
-    const now = Date.now();
-    if (now - run.lastAnalyzeRestart < LOAD_THRESHOLDS.restartCooldownMs) return;
-    run.analyzeRestarts++;
-    run.lastAnalyzeRestart = now;
-    log('info', `Limite de threads mudou (${run.analyzingLimit || 'sem limite'} → ${limit || 'sem limite'}): recomeçando o arquivo atual; os já analisados ficam.`);
-    for (const child of [...run.encoders]) killChild(child);
-  }
-
-  /** Amostra CPU de fora + RAM/swap a cada 2 s e aplica histerese. */
-  function sampleLoad() {
-    try {
-      const stats = new Map();
-      for (const name of readdirSync('/proc')) {
-        if (!/^\d+$/.test(name)) continue;
-        try {
-          const raw = readFileSync(`/proc/${name}/stat`, 'utf8');
-          const close = raw.lastIndexOf(')');
-          if (close < 0) continue;
-          const f = raw.slice(close + 2).split(' ');
-          stats.set(Number(name), {
-            ppid: Number(f[1]),
-            ticks: (Number(f[11]) || 0) + (Number(f[12]) || 0),
-          });
-        } catch { /* processo sumiu */ }
-      }
-      // Nossa árvore (serviço + ab-av1 + ffmpeg) é descontada: o encode não
-      // pode contar como "PC em uso".
-      const tree = new Set([process.pid]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const [pid, s] of stats) {
-          if (!tree.has(pid) && tree.has(s.ppid)) { tree.add(pid); grew = true; }
-        }
-      }
-      let all = 0;
-      let self = 0;
-      for (const [pid, s] of stats) {
-        all += s.ticks;
-        if (tree.has(pid)) self += s.ticks;
-      }
-      if (load.prev) {
-        const dAll = all - load.prev.all;
-        const dSelf = self - load.prev.self;
-        if (dAll > 0) {
-          const cpuRatio = Math.max(0, dAll - dSelf) / dAll;
-          const mem = readMemory();
-          const reason = machinePressure({ cpuRatio, mem });
-          const calm = machineCalm({ cpuRatio, mem });
-          if (reason) { load.high++; load.low = 0; } else if (calm) { load.low++; load.high = 0; } else { load.high = 0; load.low = 0; }
-          if (!load.busy && load.high >= LOAD_THRESHOLDS.enterSamples) {
-            setBusy(true, { ratio: cpuRatio, mem, reason });
-          } else if (load.busy && load.low >= LOAD_THRESHOLDS.exitSamples) {
-            setBusy(false, { ratio: cpuRatio, mem });
-          }
-        }
-      }
-      load.prev = { all, self };
-    } catch {
-      load.prev = null;
-    }
-  }
-
-  function startLoadMonitor() {
-    if (process.platform !== 'linux' || load.timer) return;
-    load.prev = null;
-    load.timer = setInterval(sampleLoad, 2000);
-    load.timer.unref?.();
-  }
-
-  function stopLoadMonitor() {
-    if (load.timer) {
-      clearInterval(load.timer);
-      load.timer = null;
-    }
-    load.prev = null;
-    load.busy = false;
-    load.high = 0;
-    load.low = 0;
-  }
-
   /** Executa um comando externo, guardando o processo para poder interromper. */
-  function runTracked(bin, args, { cwd = undefined, timeoutMs = 0, env = null, onLine = null, bucket = null } = {}) {
+  function runTracked(bin, args, { cwd = undefined, timeoutMs = 0, env = null, onLine = null } = {}) {
     return new Promise((resolvePromise) => {
       if (run.abort || run.controller?.signal.aborted) {
         resolvePromise({ ok: false, code: null, stdout: '', stderr: '', stopped: true });
@@ -1253,10 +1027,7 @@ export function createImmichManager({
       }
       let child;
       try {
-        const launch = config.options.lowPriority === false
-          ? { cmd: bin, args }
-          : lowPriorityCommand(bin, args);
-        child = spawn(launch.cmd, launch.args, {
+        child = spawn(bin, args, {
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
           ...(cwd ? { cwd } : {}),
@@ -1267,7 +1038,6 @@ export function createImmichManager({
         return;
       }
       run.children.add(child);
-      if (bucket) bucket.add(child);
       let stdout = '';
       let stderr = '';
       let settled = false;
@@ -1286,7 +1056,6 @@ export function createImmichManager({
         settled = true;
         clearTimeout(timer);
         run.children.delete(child);
-        if (bucket) bucket.delete(child);
         resolvePromise(result);
       };
       const timer = timeoutMs > 0
@@ -1333,7 +1102,6 @@ export function createImmichManager({
   function runAbAv1(args, { cwd = undefined, onEvent = null } = {}) {
     return runTracked(resolvedEncoder, args, {
       cwd,
-      bucket: run.encoders,
       onLine: (line) => {
         if (!onEvent) return;
         const event = C.parseLine(line);
@@ -1374,8 +1142,7 @@ export function createImmichManager({
     await mkdir(dir, { recursive: true });
     if (task) task.progress = { phase: 'verifying', percent: 72, text: 'Calculando VMAF do arquivo inteiro' };
     try {
-      const cap = threadLimitNow();
-      const threads = Math.max(1, Math.min(8, cpus().length, cap > 0 ? cap : 8));
+      const threads = Math.max(1, Math.min(8, cpus().length));
       // Alinha quadro a quadro (N/FRAME_RATE) em vez de por PTS: MKV/MP4
       // podem ter instantes iniciais diferentes, e aí o PTS-STARTPTS comparava
       // quadros trocados e derrubava o VMAF sem o vídeo ter piorado.
@@ -1482,7 +1249,6 @@ export function createImmichManager({
     task.reason = null;
     task.progress = { phase: 'analyzing', percent: 0, text: 'Baixando o original' };
     task.updatedAt = nowIso();
-    run.analyzeRestarts = 0;
     await saveSession(true);
     log('info', `[análise] ${task.name}: baixando o original...`, task.id);
     try {
@@ -1530,48 +1296,26 @@ export function createImmichManager({
         await saveSession(true);
         return;
       }
-      // O limite de threads segue o uso do PC: se ele mudar no meio do
-      // arquivo (jogo abriu/fechou), o ab-av1 atual é encerrado e o mesmo
-      // arquivo recomeça com o novo limite (o original já baixado fica).
-      let state;
+      const args = C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions({ ...options, minVmaf: targetVmaf }) });
+      log('info', `[análise] ${task.name}: procurando o CRF para VMAF ${targetVmaf}...`, task.id);
+      const state = C.createFileState({
+        path: originalPath, name: task.name, size: realSize, duration: task.source.duration,
+      });
       let noCrf = false;
-      let result;
-      for (let attempt = 0; ; attempt++) {
-        const limit = threadLimitNow();
-        const args = threadLimitArgs(
-          C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions({ ...options, minVmaf: targetVmaf }) }),
-          { ...options, maxThreads: limit },
-          { vmaf: true },
-        );
-        log('info', `[análise] ${task.name}: procurando o CRF para VMAF ${targetVmaf}${limit > 0 ? ` (limite de ${limit} thread(s) enquanto o PC está em uso)` : ' (todos os núcleos)'}...`, task.id);
-        state = C.createFileState({
-          path: originalPath, name: task.name, size: realSize, duration: task.source.duration,
-        });
-        noCrf = false;
-        run.analyzingLimit = limit;
-        result = await runAbAv1(args, {
-          onEvent: (event) => {
-            if (event.type === 'no-crf') noCrf = true;
-            C.reduceEvent(state, event);
-            if (['sample-start', 'sample-result', 'sample-progress', 'crf-result'].includes(event.type)) {
-              const text = event.type === 'crf-result'
-                ? `CRF ${event.crf} · VMAF ${event.vmaf}`
-                : `Testando CRFs (amostra ${event.index || '?'} de ${event.total || '?'})`;
-              task.progress = { phase: 'analyzing', percent: Math.min(95, Math.max(8, Math.round(state.progress || 8))), text };
-              saveSession();
-            }
-          },
-        });
-        const aborted = run.abort || run.pauseRequested || run.controller?.signal.aborted || !run.loop;
-        if (result.stopped) {
-          if (aborted) throw new StoppedError();
-          // Encerrado para trocar o limite de threads: recomeça este arquivo.
-          task.progress = { phase: 'analyzing', percent: 4, text: 'Ajustando o uso do PC; recomeçando este arquivo' };
-          saveSession();
-          continue;
-        }
-        break;
-      }
+      const result = await runAbAv1(args, {
+        onEvent: (event) => {
+          if (event.type === 'no-crf') noCrf = true;
+          C.reduceEvent(state, event);
+          if (['sample-start', 'sample-result', 'sample-progress', 'crf-result'].includes(event.type)) {
+            const text = event.type === 'crf-result'
+              ? `CRF ${event.crf} · VMAF ${event.vmaf}`
+              : `Testando CRFs (amostra ${event.index || '?'} de ${event.total || '?'})`;
+            task.progress = { phase: 'analyzing', percent: Math.min(95, Math.max(8, Math.round(state.progress || 8))), text };
+            saveSession();
+          }
+        },
+      });
+      if (result.stopped) throw new StoppedError();
       const combined = `${result.stderr || ''}\n${result.stdout || ''}`;
       if (noCrf || /suitable crf/i.test(combined)) {
         Object.assign(task, {
@@ -1617,7 +1361,6 @@ export function createImmichManager({
       log('info', `[análise] ${task.name}: CRF ${state.crf}, VMAF ${state.vmaf}${predicted ? `, previsto ${C.formatBytes(predicted)} (${predictedSavedPercent.toFixed(1)}% menor)` : ''}.`, task.id);
       await saveSession(true);
     } finally {
-      run.analyzingLimit = undefined;
       await rm(originalPath, { force: true }).catch(() => {});
       await rm(`${originalPath}.part`, { force: true }).catch(() => {});
     }
@@ -1636,7 +1379,7 @@ export function createImmichManager({
     if (options.vfilter) args.push('--vfilter', options.vfilter);
     for (const arg of options.svt || []) args.push('--svt', arg);
     for (const arg of options.enc || []) args.push('--enc', arg);
-    return threadLimitArgs(args, { ...options, maxThreads: threadLimitNow() });
+    return args;
   }
 
   /** Conferências baratas (sem decodificar): codec, tamanho, faixas, duração. */
@@ -2488,11 +2231,6 @@ export function createImmichManager({
     run.phase = phase;
     run.controller = new AbortController();
     run.active.clear();
-    run.encoders.clear();
-    run.analyzingLimit = undefined;
-    run.analyzeRestarts = 0;
-    run.lastAnalyzeRestart = 0;
-    startLoadMonitor();
     session.runState = 'running';
     session.activePhase = phase;
     const concurrency = Math.min(8, Math.max(1, Number(config.options.concurrency) || 1));
@@ -2605,8 +2343,6 @@ export function createImmichManager({
     run.phase = null;
     run.controller = null;
     run.active.clear();
-    run.analyzingLimit = undefined;
-    stopLoadMonitor();
     if (session.runState === 'running') {
       session.runState = session.activePhase ? 'paused' : 'idle';
       if (session.runState === 'paused') {

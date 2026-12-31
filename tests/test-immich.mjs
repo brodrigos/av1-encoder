@@ -35,8 +35,7 @@ const {
 } = await import('../runner/immich-client.mjs');
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
-  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand, threadLimitArgs, effectiveThreadLimit,
-  LOAD_THRESHOLDS, machinePressure, machineCalm,
+  effectiveVmafTarget, planNoGainReanalysis,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -717,58 +716,6 @@ await test('config: chave nunca é devolvida, vazia mantém a salva, backup dent
     eq(initial.options.encoder, 'libsvtav1');
     eq(initial.options.concurrency, 1);
     eq(initial.options.minSavingsPercent, 5);
-    eq(initial.options.lowPriority, true, 'baixa prioridade deveria vir ligada');
-    eq(initial.options.maxThreads, 0, 'limite de threads padrão é automático (0)');
-
-    // limite só com o PC em uso: ocioso = 0 (full), em uso = configurado ou metade (1–4)
-    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: false, cpuCount: 8 }), 0, 'PC ocioso → máquina inteira');
-    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 8 }), 4, 'PC em uso, automático → metade dos núcleos (8 → 4)');
-    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 2 }), 1, 'mínimo 1 thread');
-    eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 32 }), 4, 'automático no máximo 4');
-    eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: true, cpuCount: 8 }), 2, 'valor configurado vale quando em uso');
-    eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: false, cpuCount: 8 }), 0, 'valor configurado não limita com o PC ocioso');
-
-    // pressão: CPU de fora >= 30%, RAM livre < 10% ou swap >= 50% usada
-    eq(LOAD_THRESHOLDS.cpuBusy, 0.3, 'limiar de CPU de fora é 30%');
-    eq(machinePressure({ cpuRatio: 0.29 }), null, 'CPU 29% não ativa o limite');
-    eq(machinePressure({ cpuRatio: 0.30 }), 'cpu', 'CPU 30% ativa o limite');
-    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.09, swapTotal: 0, swapUsedRatio: 0 } }), 'ram', 'RAM livre < 10% ativa');
-    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 100, swapUsedRatio: 0.5 } }), 'swap', 'swap >= 50% usada ativa');
-    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 0, swapUsedRatio: 0.9 } }), null, 'sem swap não há pressão de swap');
-    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.20, swapTotal: 100, swapUsedRatio: 0.2 } }), true);
-    eq(machineCalm({ cpuRatio: 0.20, mem: { availRatio: 0.20, swapTotal: 0, swapUsedRatio: 0 } }), false, 'CPU 20% ainda não é ocioso');
-    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.12, swapTotal: 0, swapUsedRatio: 0 } }), false, 'RAM 12% ainda não é ocioso');
-    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 100, swapUsedRatio: 0.35 } }), false, 'swap 35% ainda não é ocioso');
-    eq(LOAD_THRESHOLDS.maxRestartsPerFile, 2, 'no máximo 2 reinícios por arquivo');
-    eq(LOAD_THRESHOLDS.restartCooldownMs, 60000, '1 reinício por minuto no máximo');
-
-    // limite de threads: --svt lp=N e --vmaf n_threads=N; respeita lp do usuário
-    eq(threadLimitArgs(['crf-search', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 4 }, { vmaf: true }),
-      ['crf-search', '-i', 'a.mp4', '--svt', 'lp=4', '--vmaf', 'n_threads=4']);
-    eq(threadLimitArgs(['encode', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 2, svt: ['lp=6'] }),
-      ['encode', '-i', 'a.mp4'], 'lp definido pelo usuário não é sobrescrito');
-    eq(threadLimitArgs(['encode', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 0 }),
-      ['encode', '-i', 'a.mp4'], 'sem limite (0) não muda os args');
-    const savedThreads = await manager.saveConfig({ options: { maxThreads: 3 } });
-    eq(savedThreads.options.maxThreads, 3);
-    await manager.saveConfig({ options: { maxThreads: 0 } });
-
-    const low = await manager.saveConfig({ options: { lowPriority: false } });
-    eq(low.options.lowPriority, false);
-    const lowBack = await manager.saveConfig({ options: { minVmaf: 97 } });
-    eq(lowBack.options.lowPriority, false, 'opções não enviadas permanecem (lowPriority)');
-    await manager.saveConfig({ options: { lowPriority: true } });
-
-    // comando com prioridade baixa: ionice idle + nice 19 no Linux
-    const fakeFind = (name) => ({ nice: '/usr/bin/nice', ionice: '/usr/bin/ionice' }[name] || null);
-    eq(lowPriorityCommand('/bin/ab-av1', ['encode', '-i', 'a.mp4'], { platform: 'linux', find: fakeFind }),
-      { cmd: '/usr/bin/ionice', args: ['-c', '3', '/usr/bin/nice', '-n', '19', '/bin/ab-av1', 'encode', '-i', 'a.mp4'] });
-    eq(lowPriorityCommand('/bin/ab-av1', ['encode'], { platform: 'linux', find: (name) => (name === 'nice' ? '/usr/bin/nice' : null) }),
-      { cmd: '/usr/bin/nice', args: ['-n', '19', '/bin/ab-av1', 'encode'] });
-    eq(lowPriorityCommand('/bin/ab-av1', ['encode'], { platform: 'linux', find: () => null }),
-      { cmd: '/bin/ab-av1', args: ['encode'] }, 'sem nice/ionice roda normal');
-    eq(lowPriorityCommand('ab-av1', ['encode'], { platform: 'win32', find: fakeFind }),
-      { cmd: 'ab-av1', args: ['encode'] }, 'fora do Linux não muda o comando');
 
     const saved = await manager.saveConfig({
       serverUrl: `${fake.baseUrl}/`,

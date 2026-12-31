@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.10.1-x86_64.AppImage
-./Codificador_AV1-1.10.1-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.10.1-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.10.2-x86_64.AppImage
+./Codificador_AV1-1.10.2-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.10.2-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -265,22 +265,10 @@ andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
 percentual é calculado pelos status das tarefas — o donut aparece mesmo
 pausado.
 
-**Limite de threads com o PC em uso**: campo "Limite de threads com o PC em uso (0 = automático)" na aba Immich. No Linux, o serviço mede a cada 2 s a CPU usada por processos que não são dele e lê `/proc/meminfo`:
-
-- Pressão (PC em uso): CPU de fora ≥ 30% da máquina, RAM livre < 10% (MemAvailable/MemTotal) ou swap ≥ 50% usada. Duas amostras seguidas (~4 s) ligam o modo limitado.
-- Ocioso: CPU de fora ≤ 10%, RAM livre ≥ 15% e swap ≤ 30% usada, por 4 amostras seguidas (~8 s); aí o limite sai e tudo volta a usar todos os núcleos.
-- No modo limitado, a análise roda o SVT-AV1 com `lp=N` e o VMAF com `n_threads=N` (0 = metade dos núcleos, até 4); a conversão e a verificação usam o mesmo limite. Medi nesta máquina: o pico de RAM do ffmpeg/libvmaf em 1080p foi 284 MB com 1 thread, 381 MB com 2, 575 MB com 4 e 861 MB com 8; em 4K, 982 MB (1), 1,36 GB (2), 2,13 GB (4) — com 8 threads o processo foi morto por falta de memória na VM de 3 GB. O VMAF não muda com o número de threads (mesma nota).
-- Na análise em andamento, o arquivo atual recomeça só quando o limite efetivo muda, com trava de 1 reinício por minuto e no máximo 2 por arquivo; depois disso o novo limite vale a partir do próximo arquivo. O original baixado é reaproveitado e os já analisados ficam.
-
-**Baixa prioridade (segundo plano)**: opção das abas Conversor e Immich, ligada por padrão nas duas.
-No Linux, `ab-av1`, `ffmpeg` e `ffprobe` rodam com `nice -n 19` (CPU só com
-sobra) e `ionice -c 3` (disco só com sobra); os processos filhos herdam as
-duas prioridades. Assim dá para jogar ou usar o PC normalmente enquanto
-codifica: o jogo passa na frente, e com o PC parado a codificação usa a
-máquina inteira. Fechar a janela do painel não para o serviço nem a fase —
-para parar use Pausar/Cancelar ou "Encerrar serviço". Em sessões antigas, sem a fila salva, o
-percentual é calculado pelos status das tarefas — o donut aparece mesmo
-pausado.
+O processamento roda com prioridade e uso normais da máquina (sem nice/ionice
+e sem limite de threads); quem controla quando iniciar ou pausar é você.
+Fechar a janela do painel não para o serviço nem a fase — para parar use
+Pausar/Cancelar ou "Encerrar serviço".
 
 ### Relatório
 
