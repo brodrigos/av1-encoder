@@ -36,6 +36,7 @@ const {
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
   effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand, threadLimitArgs, effectiveThreadLimit,
+  LOAD_THRESHOLDS, machinePressure, machineCalm,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -726,6 +727,20 @@ await test('config: chave nunca é devolvida, vazia mantém a salva, backup dent
     eq(effectiveThreadLimit({ maxThreads: 0 }, { busy: true, cpuCount: 32 }), 4, 'automático no máximo 4');
     eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: true, cpuCount: 8 }), 2, 'valor configurado vale quando em uso');
     eq(effectiveThreadLimit({ maxThreads: 2 }, { busy: false, cpuCount: 8 }), 0, 'valor configurado não limita com o PC ocioso');
+
+    // pressão: CPU de fora >= 30%, RAM livre < 10% ou swap >= 50% usada
+    eq(LOAD_THRESHOLDS.cpuBusy, 0.3, 'limiar de CPU de fora é 30%');
+    eq(machinePressure({ cpuRatio: 0.29 }), null, 'CPU 29% não ativa o limite');
+    eq(machinePressure({ cpuRatio: 0.30 }), 'cpu', 'CPU 30% ativa o limite');
+    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.09, swapTotal: 0, swapUsedRatio: 0 } }), 'ram', 'RAM livre < 10% ativa');
+    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 100, swapUsedRatio: 0.5 } }), 'swap', 'swap >= 50% usada ativa');
+    eq(machinePressure({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 0, swapUsedRatio: 0.9 } }), null, 'sem swap não há pressão de swap');
+    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.20, swapTotal: 100, swapUsedRatio: 0.2 } }), true);
+    eq(machineCalm({ cpuRatio: 0.20, mem: { availRatio: 0.20, swapTotal: 0, swapUsedRatio: 0 } }), false, 'CPU 20% ainda não é ocioso');
+    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.12, swapTotal: 0, swapUsedRatio: 0 } }), false, 'RAM 12% ainda não é ocioso');
+    eq(machineCalm({ cpuRatio: 0.05, mem: { availRatio: 0.30, swapTotal: 100, swapUsedRatio: 0.35 } }), false, 'swap 35% ainda não é ocioso');
+    eq(LOAD_THRESHOLDS.maxRestartsPerFile, 2, 'no máximo 2 reinícios por arquivo');
+    eq(LOAD_THRESHOLDS.restartCooldownMs, 60000, '1 reinício por minuto no máximo');
 
     // limite de threads: --svt lp=N e --vmaf n_threads=N; respeita lp do usuário
     eq(threadLimitArgs(['crf-search', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 4 }, { vmaf: true }),

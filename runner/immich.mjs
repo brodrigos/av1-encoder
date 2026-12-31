@@ -86,6 +86,46 @@ export function effectiveThreadLimit(options = {}, { busy = false, cpuCount = cp
   return Math.max(1, Math.min(4, Math.floor(cpuCount / 2)));
 }
 
+/** Limiares da detecção automática de uso do PC e controle de reinícios. */
+export const LOAD_THRESHOLDS = {
+  // CPU de fora (fora da árvore do serviço), fração da máquina.
+  cpuBusy: 0.30,
+  cpuCalm: 0.10,
+  // RAM livre (MemAvailable / MemTotal) e swap usada.
+  memAvailLow: 0.10,
+  memAvailOk: 0.15,
+  swapUsedHigh: 0.5,
+  swapUsedOk: 0.3,
+  // Amostras de 2 s para entrar/sair do modo limitado (histerese).
+  enterSamples: 2,
+  exitSamples: 4,
+  // Reinício do arquivo em análise: no máximo 2 por arquivo e 1 por minuto.
+  maxRestartsPerFile: 2,
+  restartCooldownMs: 60000,
+};
+
+/**
+ * Há pressão agora? CPU de fora ≥ 30%, RAM livre < 10% ou swap ≥ 50% usada.
+ * Devolve o motivo ('cpu' | 'ram' | 'swap') ou null.
+ */
+export function machinePressure({ cpuRatio = 0, mem = null } = {}, t = LOAD_THRESHOLDS) {
+  if (cpuRatio >= t.cpuBusy) return 'cpu';
+  if (mem) {
+    if (mem.availRatio < t.memAvailLow) return 'ram';
+    if (mem.swapTotal > 0 && mem.swapUsedRatio >= t.swapUsedHigh) return 'swap';
+  }
+  return null;
+}
+
+/** O PC está calmo o bastante para voltar ao máximo? */
+export function machineCalm({ cpuRatio = 0, mem = null } = {}, t = LOAD_THRESHOLDS) {
+  if (cpuRatio > t.cpuCalm) return false;
+  if (!mem) return true;
+  if (mem.availRatio < t.memAvailOk) return false;
+  if (mem.swapTotal > 0 && mem.swapUsedRatio > t.swapUsedOk) return false;
+  return true;
+}
+
 /**
  * Aplica o limite de threads às opções de ab-av1: no SVT-AV1 via `--svt
  * lp=N` (não sobrescreve um lp definido pelo usuário) e, para análise, no
@@ -393,9 +433,12 @@ export function createImmichManager({
     children: new Set(),
     encoders: new Set(),
     active: new Map(),
+    analyzingLimit: undefined,
+    analyzeRestarts: 0,
+    lastAnalyzeRestart: 0,
   };
-  // Uso do PC (Linux): detecta outros processos consumindo CPU para limitar
-  // threads só enquanto o PC está em uso; ocioso volta ao máximo.
+  // Uso do PC (Linux): CPU de fora + RAM livre/swap; limita threads só
+  // enquanto o PC está em uso; ocioso volta ao máximo.
   const load = { busy: false, timer: null, prev: null, high: 0, low: 0 };
 
   const saving = { busy: false, pending: false, timer: null };
@@ -1068,24 +1111,67 @@ export function createImmichManager({
     return effectiveThreadLimit(config.options, { busy: load.busy });
   }
 
-  function setBusy(nowBusy, ratio) {
+  /** RAM livre e swap usada agora (/proc/meminfo), ou null se ilegível. */
+  function readMemory() {
+    try {
+      const text = readFileSync('/proc/meminfo', 'utf8');
+      const get = (key) => {
+        const m = text.match(new RegExp(`^${key}:\\s+(\\d+)`, 'm'));
+        return m ? Number(m[1]) : null;
+      };
+      const total = get('MemTotal');
+      const avail = get('MemAvailable');
+      if (!total || avail === null) return null;
+      const swapTotal = get('SwapTotal') || 0;
+      const swapFree = get('SwapFree') || 0;
+      return {
+        availRatio: avail / total,
+        swapTotal,
+        swapUsedRatio: swapTotal > 0 ? Math.max(0, swapTotal - swapFree) / swapTotal : 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function setBusy(nowBusy, { ratio = 0, mem = null, reason = null } = {}) {
     if (load.busy === nowBusy) return;
     load.busy = nowBusy;
     const limit = threadLimitNow();
     if (nowBusy) {
-      const pct = Math.round(ratio * 100);
-      log('info', `PC em uso (${pct}% da CPU em outros processos): análise limitada a ${limit} thread(s). Volta ao máximo quando o PC ficar ocioso.`);
+      const why = reason === 'ram'
+        ? `RAM livre ${Math.round((mem?.availRatio ?? 0) * 100)}%`
+        : reason === 'swap'
+          ? `swap ${Math.round((mem?.swapUsedRatio ?? 0) * 100)}% usada`
+          : `${Math.round(ratio * 100)}% da CPU em outros processos`;
+      log('info', `PC em uso (${why}): análise limitada a ${limit} thread(s). Volta ao máximo quando o PC ficar ocioso.`);
     } else {
       log('info', 'PC ocioso: análise volta a usar todos os núcleos.');
     }
-    // Análise em andamento: encerra o ab-av1 atual; analyzeTask recomeça o
-    // mesmo arquivo com o novo limite (o arquivo baixado é reaproveitado).
-    if (run.phase === 'analyze' && run.loop) {
-      for (const child of [...run.encoders]) killChild(child);
-    }
+    maybeRestartAnalysis();
   }
 
-  /** Amostra a CPU de todos os processos (via /proc) e mede o uso "de fora". */
+  /**
+   * Troca o limite da análise em andamento encerrando o ab-av1 atual para o
+   * mesmo arquivo recomeçar com o novo limite. Tem trava: só quando o limite
+   * efetivo mudou, no máximo 1 vez por minuto e 2 vezes por arquivo; depois
+   * disso o novo limite vale só a partir do próximo arquivo (sem reinícios
+   * em série). O original baixado é reaproveitado.
+   */
+  function maybeRestartAnalysis() {
+    if (run.phase !== 'analyze' || !run.loop || run.analyzingLimit === undefined) return;
+    const limit = threadLimitNow();
+    if (limit === run.analyzingLimit) return;
+    if (run.analyzeRestarts >= LOAD_THRESHOLDS.maxRestartsPerFile) return;
+    const now = Date.now();
+    if (now - run.lastAnalyzeRestart < LOAD_THRESHOLDS.restartCooldownMs) return;
+    run.analyzeRestarts++;
+    run.lastAnalyzeRestart = now;
+    log('info', `Limite de threads mudou (${run.analyzingLimit || 'sem limite'} → ${limit || 'sem limite'}): recomeçando o arquivo atual; os já analisados ficam.`);
+    for (const child of [...run.encoders]) killChild(child);
+  }
+
+  /** Amostra CPU de fora + RAM/swap a cada 2 s e aplica histerese. */
   function sampleLoad() {
     try {
       const stats = new Map();
@@ -1122,10 +1208,16 @@ export function createImmichManager({
         const dAll = all - load.prev.all;
         const dSelf = self - load.prev.self;
         if (dAll > 0) {
-          const ratio = Math.max(0, dAll - dSelf) / dAll;
-          if (ratio >= 0.1) { load.high++; load.low = 0; } else if (ratio <= 0.04) { load.low++; load.high = 0; } else { load.high = 0; load.low = 0; }
-          if (!load.busy && load.high >= 1) setBusy(true, ratio);
-          else if (load.busy && load.low >= 3) setBusy(false, ratio);
+          const cpuRatio = Math.max(0, dAll - dSelf) / dAll;
+          const mem = readMemory();
+          const reason = machinePressure({ cpuRatio, mem });
+          const calm = machineCalm({ cpuRatio, mem });
+          if (reason) { load.high++; load.low = 0; } else if (calm) { load.low++; load.high = 0; } else { load.high = 0; load.low = 0; }
+          if (!load.busy && load.high >= LOAD_THRESHOLDS.enterSamples) {
+            setBusy(true, { ratio: cpuRatio, mem, reason });
+          } else if (load.busy && load.low >= LOAD_THRESHOLDS.exitSamples) {
+            setBusy(false, { ratio: cpuRatio, mem });
+          }
         }
       }
       load.prev = { all, self };
@@ -1390,6 +1482,7 @@ export function createImmichManager({
     task.reason = null;
     task.progress = { phase: 'analyzing', percent: 0, text: 'Baixando o original' };
     task.updatedAt = nowIso();
+    run.analyzeRestarts = 0;
     await saveSession(true);
     log('info', `[análise] ${task.name}: baixando o original...`, task.id);
     try {
@@ -1455,6 +1548,7 @@ export function createImmichManager({
           path: originalPath, name: task.name, size: realSize, duration: task.source.duration,
         });
         noCrf = false;
+        run.analyzingLimit = limit;
         result = await runAbAv1(args, {
           onEvent: (event) => {
             if (event.type === 'no-crf') noCrf = true;
@@ -1523,6 +1617,7 @@ export function createImmichManager({
       log('info', `[análise] ${task.name}: CRF ${state.crf}, VMAF ${state.vmaf}${predicted ? `, previsto ${C.formatBytes(predicted)} (${predictedSavedPercent.toFixed(1)}% menor)` : ''}.`, task.id);
       await saveSession(true);
     } finally {
+      run.analyzingLimit = undefined;
       await rm(originalPath, { force: true }).catch(() => {});
       await rm(`${originalPath}.part`, { force: true }).catch(() => {});
     }
@@ -2394,6 +2489,9 @@ export function createImmichManager({
     run.controller = new AbortController();
     run.active.clear();
     run.encoders.clear();
+    run.analyzingLimit = undefined;
+    run.analyzeRestarts = 0;
+    run.lastAnalyzeRestart = 0;
     startLoadMonitor();
     session.runState = 'running';
     session.activePhase = phase;
@@ -2507,6 +2605,7 @@ export function createImmichManager({
     run.phase = null;
     run.controller = null;
     run.active.clear();
+    run.analyzingLimit = undefined;
     stopLoadMonitor();
     if (session.runState === 'running') {
       session.runState = session.activePhase ? 'paused' : 'idle';
