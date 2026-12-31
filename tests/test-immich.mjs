@@ -35,7 +35,7 @@ const {
 } = await import('../runner/immich-client.mjs');
 const {
   createImmichManager, validateBackupDir, formatServerDuration, resolveStrategy, safeFileName, DEFAULT_OPTIONS, PHASE_LABEL,
-  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand,
+  effectiveVmafTarget, planNoGainReanalysis, lowPriorityCommand, threadLimitArgs,
 } = await import('../runner/immich.mjs');
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -717,6 +717,18 @@ await test('config: chave nunca é devolvida, vazia mantém a salva, backup dent
     eq(initial.options.concurrency, 1);
     eq(initial.options.minSavingsPercent, 5);
     eq(initial.options.lowPriority, true, 'baixa prioridade deveria vir ligada');
+    eq(initial.options.maxThreads, 0, 'limite de threads padrão é automático (0)');
+
+    // limite de threads: --svt lp=N e --vmaf n_threads=N; respeita lp do usuário
+    eq(threadLimitArgs(['crf-search', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 4 }, { vmaf: true }),
+      ['crf-search', '-i', 'a.mp4', '--svt', 'lp=4', '--vmaf', 'n_threads=4']);
+    eq(threadLimitArgs(['encode', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 2, svt: ['lp=6'] }),
+      ['encode', '-i', 'a.mp4'], 'lp definido pelo usuário não é sobrescrito');
+    eq(threadLimitArgs(['encode', '-i', 'a.mp4'], { encoder: 'libsvtav1', maxThreads: 0 }),
+      ['encode', '-i', 'a.mp4'], 'sem limite (0) não muda os args');
+    const savedThreads = await manager.saveConfig({ options: { maxThreads: 3 } });
+    eq(savedThreads.options.maxThreads, 3);
+    await manager.saveConfig({ options: { maxThreads: 0 } });
 
     const low = await manager.saveConfig({ options: { lowPriority: false } });
     eq(low.options.lowPriority, false);

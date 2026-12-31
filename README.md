@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.9.1-x86_64.AppImage
-./Codificador_AV1-1.9.1-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.9.1-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.10.0-x86_64.AppImage
+./Codificador_AV1-1.10.0-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.10.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -264,6 +264,8 @@ concluídos contam no percentual. Ele usa a lista gravada na sessão e soma o
 andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
 percentual é calculado pelos status das tarefas — o donut aparece mesmo
 pausado.
+
+**Limite de threads**: campo "Limite de threads (0 = automático)" na aba Immich. Com um valor (ex.: 2–4), a análise roda o SVT-AV1 com `lp=N` e o VMAF com `n_threads=N` (menos CPU e muito menos RAM: o libvmaf aloca buffers por thread); a verificação pós-conversão também usa `n_threads=N`. Vale para os próximos arquivos: pause e retome a fase para aplicar, sem perder o andamento.
 
 **Baixa prioridade (segundo plano)**: opção das abas Conversor e Immich, ligada por padrão nas duas.
 No Linux, `ab-av1`, `ffmpeg` e `ffprobe` rodam com `nice -n 19` (CPU só com

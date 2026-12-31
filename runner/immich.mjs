@@ -68,7 +68,27 @@ export const DEFAULT_OPTIONS = {
   replaceStrategy: 'auto',
   // Segundo plano: prioridade mínima de CPU/disco no Linux (jogo na frente).
   lowPriority: true,
+  // 0 = automático; >0 limita threads do SVT-AV1 e do VMAF (menos CPU e RAM).
+  maxThreads: 0,
 };
+
+/**
+ * Aplica o limite de threads às opções de ab-av1: no SVT-AV1 via `--svt
+ * lp=N` (não sobrescreve um lp definido pelo usuário) e, para análise, no
+ * VMAF via `--vmaf n_threads=N`. Menos threads = menos CPU e menos RAM
+ * (o libvmaf aloca buffers por thread).
+ */
+export function threadLimitArgs(args, options, { vmaf = false } = {}) {
+  const limit = Math.round(Number(options?.maxThreads) || 0);
+  if (!(limit > 0)) return args;
+  const out = [...args];
+  if (!options.encoder || options.encoder === 'libsvtav1') {
+    const hasLp = (options.svt || []).some((arg) => /^lp=/i.test(String(arg)));
+    if (!hasLp) out.push('--svt', `lp=${limit}`);
+  }
+  if (vmaf) out.push('--vmaf', `n_threads=${limit}`);
+  return out;
+}
 
 
 const PRESET_LIMITS = {
@@ -245,6 +265,7 @@ function sanitizeOptions(input = {}, base = DEFAULT_OPTIONS) {
       ? source.replaceStrategy
       : 'auto',
     lowPriority: source.lowPriority !== false,
+    maxThreads: Math.round(C.clamp(source.maxThreads, 0, 64, 0)),
   };
 }
 
@@ -1150,7 +1171,8 @@ export function createImmichManager({
     await mkdir(dir, { recursive: true });
     if (task) task.progress = { phase: 'verifying', percent: 72, text: 'Calculando VMAF do arquivo inteiro' };
     try {
-      const threads = Math.max(1, Math.min(8, cpus().length));
+      const cap = Math.round(Number(config.options.maxThreads) || 0);
+      const threads = Math.max(1, Math.min(8, cpus().length, cap > 0 ? cap : 8));
       // Alinha quadro a quadro (N/FRAME_RATE) em vez de por PTS: MKV/MP4
       // podem ter instantes iniciais diferentes, e aí o PTS-STARTPTS comparava
       // quadros trocados e derrubava o VMAF sem o vídeo ter piorado.
@@ -1304,7 +1326,11 @@ export function createImmichManager({
         await saveSession(true);
         return;
       }
-      const args = C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions({ ...options, minVmaf: targetVmaf }) });
+      const args = threadLimitArgs(
+        C.buildArgs({ mode: 'analyze', input: originalPath, options: crfSearchOptions({ ...options, minVmaf: targetVmaf }) }),
+        options,
+        { vmaf: true },
+      );
       log('info', `[análise] ${task.name}: procurando o CRF para VMAF ${targetVmaf}...`, task.id);
       const state = C.createFileState({
         path: originalPath, name: task.name, size: realSize, duration: task.source.duration,
@@ -1387,7 +1413,7 @@ export function createImmichManager({
     if (options.vfilter) args.push('--vfilter', options.vfilter);
     for (const arg of options.svt || []) args.push('--svt', arg);
     for (const arg of options.enc || []) args.push('--enc', arg);
-    return args;
+    return threadLimitArgs(args, options);
   }
 
   /** Conferências baratas (sem decodificar): codec, tamanho, faixas, duração. */

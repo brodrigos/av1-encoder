@@ -458,7 +458,7 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     config: {
       serverUrl: 'http://192.168.1.130:2283', apiKey: '', apiKeySet: true,
       workDir: 'D:\\av1\\work', backupDir: '',
-      options: { encoder: 'libsvtav1', preset: 8, minVmaf: 97, maxEncodedPercent: 100, samples: null, sampleDuration: null, pixFormat: null, keyint: null, svt: [], enc: [], vfilter: '', container: 'auto', concurrency: 1, minSavingsPercent: 5, replaceStrategy: 'auto' },
+      options: { encoder: 'libsvtav1', preset: 8, minVmaf: 97, maxEncodedPercent: 100, samples: null, sampleDuration: null, pixFormat: null, keyint: null, svt: [], enc: [], vfilter: '', container: 'auto', concurrency: 1, minSavingsPercent: 5, replaceStrategy: 'auto', lowPriority: true, maxThreads: 0 },
     },
   };
   const emptyCounts = { pending: 0, analyzing: 0, analyzed: 0, converting: 0, verified: 0, replacing: 0, replaced: 0, 'no-gain': 0, skipped: 0, failed: 0 };
@@ -613,6 +613,8 @@ await test('aba Immich: conexão, pastas, opções, listagem, fases, relatório 
     ok(values.includes('D:\\av1\\work'), 'pasta de trabalho não preenchida');
     ok(panel.textContent.includes('VMAF alvo'), 'rótulo do VMAF ausente');
     ok(panel.textContent.includes('Pasta de backup'), 'rótulo do backup ausente');
+    ok(panel.textContent.includes('Limite de threads'), 'rótulo do limite de threads ausente');
+    ok(values.includes('0'), 'limite de threads padrão 0 não preenchido');
     const prioritySwitch = panel.querySelector('.av1-im-priority input[type="checkbox"]');
     ok(prioritySwitch && prioritySwitch.checked, 'opção de baixa prioridade deveria vir ligada');
     ok(panel.textContent.includes('Baixa prioridade'), 'rótulo da baixa prioridade ausente');
