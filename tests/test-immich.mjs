@@ -962,6 +962,43 @@ await test('progresso da etapa: fila da fase, concluídos e andamento por arquiv
     const legacySession = await legacy.session();
     eq(legacySession.progress, { phase: 'convert', percent: 50, done: 2, total: 4, active: 0, finished: false },
       'sessão antiga pausada ainda deveria mostrar o donut');
+
+    // Análise pausada: total é a base inteira (concluídos inclusive), não só os pendentes.
+    await writeFile(join(dataDir, 'immich', 'session.json'), JSON.stringify({
+      version: 1,
+      runState: 'paused',
+      activePhase: 'analyze',
+      assets: [
+        { ...base, id: 'r1', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+        { ...base, id: 'r2', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+        { ...base, id: 'r3', status: 'no-gain', crf: null, encoded: null, backup: null, replace: null },
+        { ...base, id: 'r4', status: 'pending', crf: null, encoded: null, backup: null, replace: null },
+      ],
+    }));
+    const legacyAnalyze = createImmichManager({ dataDir, encoderPath: AB_AV1, ffmpegPath: FFMPEG, ffprobePath: FFPROBE });
+    await legacyAnalyze.init();
+    const legacyAnalyzeSession = await legacyAnalyze.session();
+    eq(legacyAnalyzeSession.progress, { phase: 'analyze', percent: 75, done: 3, total: 4, active: 0, finished: false },
+      'total da análise deveria ser a base inteira (3 de 4 concluídos), não só os pendentes');
+
+    // phaseRun antigo só com a fila (faltantes) + base com concluídos: soma a base inteira.
+    await writeFile(join(dataDir, 'immich', 'session.json'), JSON.stringify({
+      version: 1,
+      runState: 'paused',
+      activePhase: 'convert',
+      phaseRun: { phase: 'convert', ids: ['q3', 'q4'] },
+      assets: [
+        { ...base, id: 'q1', status: 'replaced', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'q2', status: 'replaced', crf: 30, encoded, backup: null, replace: null },
+        { ...base, id: 'q3', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+        { ...base, id: 'q4', status: 'analyzed', crf: 30, encoded: null, backup: null, replace: null },
+      ],
+    }));
+    const legacyRun = createImmichManager({ dataDir, encoderPath: AB_AV1, ffmpegPath: FFMPEG, ffprobePath: FFPROBE });
+    await legacyRun.init();
+    const legacyRunSession = await legacyRun.session();
+    eq(legacyRunSession.progress, { phase: 'convert', percent: 50, done: 2, total: 4, active: 0, finished: false },
+      'phaseRun antigo só com faltantes deveria ser completado com o resto da base');
   } finally {
     await cleanup(dataDir);
   }

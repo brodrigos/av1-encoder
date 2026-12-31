@@ -58,9 +58,9 @@ Baixe o `Codificador_AV1-<versão>-x86_64.AppImage` na página de
 execução e rode:
 
 ```bash
-chmod +x Codificador_AV1-1.9.0-x86_64.AppImage
-./Codificador_AV1-1.9.0-x86_64.AppImage              # abre o painel numa janela própria
-./Codificador_AV1-1.9.0-x86_64.AppImage --no-open    # só o serviço, na porta 8901
+chmod +x Codificador_AV1-1.9.1-x86_64.AppImage
+./Codificador_AV1-1.9.1-x86_64.AppImage              # abre o painel numa janela própria
+./Codificador_AV1-1.9.1-x86_64.AppImage --no-open    # só o serviço, na porta 8901
 ```
 
 #### Janela do app, sem terminal
@@ -257,8 +257,11 @@ que a conversão usa para conferir o VMAF; **Reanalisar todos** volta ao VMAF
 alvo das opções. Na listagem, o nome do arquivo é um link que abre o vídeo no
 Immich (`/photos/<id>`). Ao lado do texto de apresentação, um **donut** mostra
 em que porcentagem está a etapa em andamento (ou a última executada), com a
-contagem de vídeos concluídos; ele usa a fila da fase (salva na sessão) e soma
-o andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
+contagem de vídeos concluídos; o total é a base inteira que participa da fase
+(não só os faltantes: na análise, todos os vídeos listados; na conversão, os
+que já passaram pela análise; na substituição, os já convertidos), e os já
+concluídos contam no percentual. Ele usa a lista gravada na sessão e soma o
+andamento dos arquivos em execução. Em sessões antigas, sem a fila salva, o
 percentual é calculado pelos status das tarefas — o donut aparece mesmo
 pausado.
 

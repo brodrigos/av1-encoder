@@ -746,16 +746,16 @@ export function createImmichManager({
   };
 
   /**
-   * Fila aproximada da fase quando a sessão não tem `phaseRun` (sessões
-   * antigas, criadas antes do donut): usa os status das tarefas. Serve para
-   * mostrar o donut numa fase pausada logo depois de atualizar o app.
+   * Universo da fase: todos os vídeos da base (não ausentes) que participam
+   * dela, já concluídos inclusive — não só os faltantes. Serve de total do
+   * donut e de fallback quando a sessão não tem `phaseRun` (sessões antigas).
    */
-  function fallbackPhaseIds(phase) {
+  function phaseScopeIds(phase) {
     const tasks = session.assets.filter((task) => task && !task.missing);
     if (phase === 'analyze') {
       return tasks
         .filter((task) => ['pending', 'analyzing', 'analyzed', 'no-gain', 'skipped', 'converting', 'verified', 'replacing', 'replaced'].includes(task.status)
-          || (task.status === 'failed' && task.failedPhase === 'analyze'))
+          || task.status === 'failed')
         .map((task) => task.id);
     }
     if (phase === 'convert') {
@@ -771,18 +771,23 @@ export function createImmichManager({
   }
 
   /**
-   * Progresso da etapa atual (ou da última etapa executada): usa a fila da
-   * fase (`session.phaseRun`), conta as tarefas concluídas e soma o andamento
-   * dos arquivos em execução. Sem fila salva e com fase ativa (pausada), cai
-   * no cálculo pelos status. Devolve null quando nenhuma fase rodou ainda.
+   * Progresso da etapa atual (ou da última etapa executada): usa a lista da
+   * fase (`session.phaseRun`), que tem o universo da base inteira, conta as
+   * tarefas concluídas e soma o andamento dos arquivos em execução. Sem lista
+   * salva e com fase ativa (pausada), cai no cálculo pelos status. Devolve
+   * null quando nenhuma fase rodou ainda.
    */
   function phaseProgress() {
     const pr = session.phaseRun;
     const phase = session.activePhase || pr?.phase || null;
-    const ids = Array.isArray(pr?.ids) && pr.ids.length
-      ? pr.ids
-      : (session.activePhase ? fallbackPhaseIds(session.activePhase) : []);
-    if (!phase || !ids.length) return null;
+    if (!phase) return null;
+    // Une a lista salva com o universo atual da fase: sessões gravadas por
+    // versões antigas (só a fila) passam a mostrar a base inteira na hora.
+    const ids = [...new Set([
+      ...(Array.isArray(pr?.ids) ? pr.ids : []),
+      ...phaseScopeIds(phase),
+    ])];
+    if (!ids.length) return null;
     const isDone = PHASE_DONE[phase];
     let done = 0;
     let partial = 0;
@@ -2221,12 +2226,14 @@ export function createImmichManager({
         409,
       );
     }
-    // Fila da fase (para o donut de progresso). Ao retomar uma fase pausada,
-    // mantém os ids já conhecidos para o total não encolher no meio.
+    // Lista da fase (para o donut de progresso): universo inteiro da base
+    // que participa da fase (concluídos inclusive), mais a fila. Ao retomar
+    // uma fase pausada, mantém os ids já conhecidos para o total não
+    // encolher no meio.
     const queueIds = queue.map((task) => task.id);
     const resuming = session.runState === 'paused' && session.activePhase === phase && session.phaseRun?.phase === phase;
     const prevIds = resuming && Array.isArray(session.phaseRun?.ids) ? session.phaseRun.ids : [];
-    session.phaseRun = { phase, ids: [...new Set([...prevIds, ...queueIds])] };
+    session.phaseRun = { phase, ids: [...new Set([...prevIds, ...queueIds, ...phaseScopeIds(phase)])] };
     run.abort = false;
     run.pauseRequested = false;
     run.phase = phase;
